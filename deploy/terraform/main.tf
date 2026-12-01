@@ -1,3 +1,10 @@
+locals {
+  five_second       = var.timing_profile == "five-second"
+  interval_ms       = local.five_second ? 5000 : 15000
+  probe_timeout_ms  = local.five_second ? 4500 : 5000
+  worker_timeout_ms = local.five_second ? 3000 : 1000
+}
+
 resource "fastly_kvstore" "tick_state" {
   name          = "${var.name_prefix}-state"
   force_destroy = false
@@ -50,8 +57,8 @@ resource "fastly_service_compute" "receiver" {
     ssl_sni_hostname      = var.worker_host
     override_host         = var.worker_host
     connect_timeout       = 500
-    first_byte_timeout    = 1000
-    between_bytes_timeout = 1000
+    first_byte_timeout    = local.worker_timeout_ms
+    between_bytes_timeout = local.worker_timeout_ms
   }
 
   dynamic "package" {
@@ -91,8 +98,8 @@ resource "fastly_service_vcl" "trigger" {
     path              = "/__tick/probe"
     method            = "GET"
     http_version      = "1.1"
-    check_interval    = 15000
-    timeout           = 5000
+    check_interval    = local.interval_ms
+    timeout           = local.probe_timeout_ms
     expected_response = 200
     window            = 5
     threshold         = 3
@@ -114,8 +121,8 @@ resource "fastly_service_vcl" "trigger" {
     override_host         = var.receiver_host
     healthcheck           = "tick_probe"
     connect_timeout       = 1000
-    first_byte_timeout    = 5000
-    between_bytes_timeout = 5000
+    first_byte_timeout    = local.probe_timeout_ms
+    between_bytes_timeout = local.probe_timeout_ms
   }
 
   depends_on = [fastly_service_compute.receiver]

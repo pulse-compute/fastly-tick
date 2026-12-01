@@ -72,3 +72,23 @@ variable "activate_trigger" {
   type        = bool
   default     = false
 }
+
+variable "timing_profile" {
+  description = "Timing supported by the selected receiver build and worker registry."
+  type        = string
+  default     = "standard"
+  validation {
+    condition     = contains(["standard", "five-second"], var.timing_profile)
+    error_message = "Choose standard or five-second."
+  }
+}
+
+variable "receiver_package_sha256" {
+  description = "Reviewed lowercase archive SHA-256. Required for package upload with the five-second profile."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.receiver_package_sha256 == null ? true : can(regex("^[a-f0-9]{64}$", var.receiver_package_sha256))
+    error_message = "Use the hexadecimal SHA-256 of the receiver package."
+  }
+}
