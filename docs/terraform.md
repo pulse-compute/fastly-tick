@@ -21,6 +21,11 @@ Use Terraform **1.9 or newer, below 2.0**. CI pins 1.13.5. The Fastly provider i
 pinned to **9.8.0**, with its signed dependency lock committed. Run commands below
 from the repository root after `npm ci --ignore-scripts`.
 
+Terraform manages the two hostnames through Fastly Domain Management. If either
+already exists as a versionless domain, verify ownership and import the domain UUID
+at `fastly_domain.receiver` or `fastly_domain.trigger` before applying. For a
+deployment with existing classic domains, review the Fastly migration first.
+
 ## 1. Provision inactive drafts
 
 Copy the example and set your receiver, trigger and existing worker hostnames:
