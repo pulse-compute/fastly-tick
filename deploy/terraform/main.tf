@@ -33,10 +33,6 @@ resource "fastly_service_compute" "receiver" {
   stage         = false
   force_destroy = false
 
-  domain {
-    name = var.receiver_host
-  }
-
   resource_link {
     name        = "tick_state"
     resource_id = fastly_kvstore.tick_state.id
@@ -94,10 +90,6 @@ resource "fastly_service_vcl" "trigger" {
   stage         = false
   force_destroy = false
 
-  domain {
-    name = var.trigger_host
-  }
-
   healthcheck {
     name              = "tick_probe"
     host              = var.receiver_host
@@ -143,4 +135,14 @@ resource "fastly_service_vcl" "trigger" {
       error_message = "Activate and smoke-test the receiver before activating the trigger."
     }
   }
+}
+
+resource "fastly_domain" "receiver" {
+  fqdn       = var.receiver_host
+  service_id = fastly_service_compute.receiver.id
+}
+
+resource "fastly_domain" "trigger" {
+  fqdn       = var.trigger_host
+  service_id = fastly_service_vcl.trigger.id
 }

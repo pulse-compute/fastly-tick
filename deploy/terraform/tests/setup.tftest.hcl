@@ -29,6 +29,18 @@ run "bootstrap_drafts" {
   }
 }
 
+run "bootstrap_origin_associations" {
+  command = apply
+  assert {
+    condition = (
+      length(fastly_service_compute.receiver.domain) == 0 && length(fastly_service_vcl.trigger.domain) == 0 &&
+      fastly_domain.receiver.fqdn == var.receiver_host && fastly_domain.receiver.service_id == fastly_service_compute.receiver.id &&
+      fastly_domain.trigger.fqdn == var.trigger_host && fastly_domain.trigger.service_id == fastly_service_vcl.trigger.id
+    )
+    error_message = "Each hostname must have a versionless association with its own service."
+  }
+}
+
 run "receiver_activation_requires_package" {
   command = plan
   variables {
