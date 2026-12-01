@@ -75,6 +75,12 @@ resource "fastly_service_compute" "receiver" {
       error_message = "Receiver activation requires a reviewed Fastly package."
     }
     precondition {
+      condition = var.receiver_package == null ? var.receiver_package_sha256 == null : (
+        var.receiver_package_sha256 == null ? !local.five_second : try(filesha256(var.receiver_package) == var.receiver_package_sha256, false)
+      )
+      error_message = "Supply the reviewed archive SHA-256 when uploading a five-second package. Any supplied digest must match the package."
+    }
+    precondition {
       condition     = var.receiver_host != var.worker_host
       error_message = "The worker backend must not point back to the receiver hostname."
     }
