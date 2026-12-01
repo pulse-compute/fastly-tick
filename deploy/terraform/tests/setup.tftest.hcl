@@ -30,7 +30,17 @@ run "bootstrap_drafts" {
 }
 
 run "bootstrap_origin_associations" {
-  command = apply
+  command = plan
+  override_resource {
+    target          = fastly_service_compute.receiver
+    override_during = plan
+    values          = { id = "AAAAAAAAAAAAAAAAAAAAAA" }
+  }
+  override_resource {
+    target          = fastly_service_vcl.trigger
+    override_during = plan
+    values          = { id = "BBBBBBBBBBBBBBBBBBBBBB" }
+  }
   assert {
     condition = (
       length(fastly_service_compute.receiver.domain) == 0 && length(fastly_service_vcl.trigger.domain) == 0 &&
