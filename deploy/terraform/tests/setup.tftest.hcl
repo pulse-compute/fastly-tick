@@ -12,6 +12,14 @@ run "bootstrap_drafts" {
   command = plan
 
   assert {
+    condition = (
+      one(fastly_service_vcl.trigger.healthcheck).check_interval == 15000 &&
+      one(fastly_service_vcl.trigger.healthcheck).timeout == 5000 &&
+      one(fastly_service_compute.receiver.backend).first_byte_timeout == 1000
+    )
+    error_message = "The default receiver and trigger must preserve the shipped timing."
+  }
+  assert {
     condition     = !fastly_service_compute.receiver.activate && !fastly_service_vcl.trigger.activate
     error_message = "Bootstrap must leave both service versions inactive."
   }
@@ -59,4 +67,31 @@ run "reject_weak_probe_token" {
     tick_probe_token = "short"
   }
   expect_failures = [var.tick_probe_token]
+}
+
+run "five_second_drafts" {
+  command = plan
+  variables {
+    timing_profile = "five-second"
+  }
+  assert {
+    condition = (
+      one(fastly_service_vcl.trigger.healthcheck).check_interval == 5000 &&
+      one(fastly_service_vcl.trigger.healthcheck).timeout == 4500 &&
+      one(fastly_service_vcl.trigger.backend).healthcheck == "tick_probe" &&
+      one(fastly_service_vcl.trigger.backend).first_byte_timeout == 4500 &&
+      one(fastly_service_vcl.trigger.backend).between_bytes_timeout == 4500 &&
+      one(fastly_service_compute.receiver.backend).first_byte_timeout == 3000 &&
+      one(fastly_service_compute.receiver.backend).between_bytes_timeout == 3000
+    )
+    error_message = "The probe, receiver backend and worker backend must match the five-second profile."
+  }
+}
+
+run "digest_without_package" {
+  command = plan
+  variables {
+    receiver_package_sha256 = sha256("missing package")
+  }
+  expect_failures = [fastly_service_compute.receiver]
 }

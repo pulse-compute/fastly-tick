@@ -55,6 +55,10 @@ The default local state is suitable only for protected local operation. State,
 plans and local variable files are ignored and excluded from the npm kit. Avoid
 debug logging with live credentials. Keep state backups for recovery.
 
+### Five-second receivers
+
+Set `timing_profile = "five-second"` for a receiver compiled for five-second slots. This selects a 5,000 ms trigger interval, 4,500 ms probe and trigger-backend timeouts, and 3,000 ms first-byte and between-byte timeouts on the worker backend. The receiver still owns each dispatch deadline. Install the matching worker registry and set the static worker hostname to the literal destination compiled into the receiver. Supply `receiver_package_sha256` alongside the reviewed archive path for this profile. Leave the registry paused until the receiver, probe and worker credentials have been verified. The default `standard` profile uses the original 15-second interval.
+
 ## 2. Seed secrets and the registry
 
 The provider creates and links stores; it does not manage their entry values.
