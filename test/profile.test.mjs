@@ -129,11 +129,12 @@ test('a settled late response can reuse only the spare send after the original l
 test('another delivery writer winning the second reservation prevents a retry send', () => {
   const state = registryState(registry([fastWorker({ sameHeartbeatRetry: true })]))
   let writes = 0
-  const result = probe(fast.binary, state, 65000, { neverHeaders: true }, { fault(stage, detail) {
+  const result = probe(fast.binary, state, 65000, { neverHeaders: true }, { logEndpointFailure: false, fault(stage, detail) {
     if (stage === 'insert' && detail.key === deliveryKey('uptime') && ++writes === 2) {
       seed(state, detail.key, { ...delivery(state), status: 'acked', inFlightUntilMs: 0 }, 99n)
     }
   } })
+  assert.ok(result.logs.some(log => log.message.includes('fastly_tick.selection atMs=65000 workerIndex=0 enabled=true deliveryRead=found observedSlotMs=65000 inFlightUntilMs=66500 targetSlotMs=65000 reservation=conflict')))
   assert.equal(writes, 2)
   assert.equal(result.outboundRequests.length, 1)
   assert.equal(delivery(state).status, 'acked')
