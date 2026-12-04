@@ -181,7 +181,7 @@ dashboard platform or worker completion tracking is introduced by FT-06.
 
 ## Worker delivery stall guard
 
-Run the guard on a protected operations runner with `FASTLY_API_TOKEN` and the reviewed active receiver version, linked KV store, worker ID and build profile. Use a stable environment name across all runners. Use repair with dispatch-enabled versions and ordinary Tick-owned delivery keys created without an expiry. The management API returns the value, generation and optional metadata. A GET does not establish the original TTL policy.
+Run the guard on a protected operations runner with `FASTLY_API_TOKEN` and the reviewed active receiver version, linked KV store, worker ID and build profile. Use a stable environment name across all runners. Use repair with dispatch-enabled versions and ordinary Tick-owned delivery keys created without an expiry. The management API returns the value, generation and optional metadata. An absent or empty metadata header is normal for these keys. The guard skips records with nonempty metadata or an explicit TTL header. A GET does not establish the original TTL policy.
 
 ```json
 {

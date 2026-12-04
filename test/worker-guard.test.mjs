@@ -41,7 +41,7 @@ function fixture() {
     const key = decodeURIComponent(u.pathname.slice(root.length))
     if (options.method !== 'PUT') {
       const item = items.get(key)
-      return item ? new Response(item.raw, { headers: { generation: item.gen, ...item.metadata } }) : new Response(null, { status: 404 })
+      return item ? new Response(item.raw, { headers: { generation: item.gen, metadata: '', ...item.metadata } }) : new Response(null, { status: 404 })
     }
     calls.push({ key, gen: options.headers['if-generation-match'], raw: Buffer.from(options.body).toString() })
     assert.equal(u.searchParams.get('background_fetch'), 'false')
@@ -75,6 +75,7 @@ test('flat clock, paused worker, live lease, current slot, prepared or custom re
     ['slot-current', f => f.set(deliveryKey, wire({ ...delivery(120000), inFlightUntilMs: 0 }))],
     ['prepared', f => f.set(deliveryKey, wire({ ...delivery(60000), attempts: 0 }))],
     ['custom-item', f => f.set(deliveryKey, wire(delivery(60000)), { metadata: 'existing' })],
+    ['custom-item', f => f.set(deliveryKey, wire(delivery(60000)), { time_to_live_sec: '600' })],
     ['state-changed', f => { f.onWait = () => f.set(deliveryKey, wire(delivery(65000))) }],
   ]) {
     const f = fixture()
