@@ -181,3 +181,36 @@ probes, receiver redeploy, rejection and a slow/unavailable worker. Keep a conci
 passed/pending result with sample counts and actual timings, then discard raw
 logs. No deployment, credential provisioning, polling scheduler, evidence archive,
 dashboard platform or worker completion tracking is introduced by FT-06.
+
+## Worker delivery stall guard
+
+Run the guard on a protected operations runner with `FASTLY_API_TOKEN` and the reviewed active receiver version, linked KV store, worker ID and build profile. Use a stable environment name across all runners. Use repair with dispatch-enabled versions and ordinary Tick-owned delivery keys created without an expiry. The management API returns the value, generation and optional metadata. A GET does not establish the original TTL policy.
+
+```json
+{
+  "environment": "staging",
+  "serviceId": "ReceiverService123",
+  "version": 3,
+  "storeId": "ExampleStore123",
+  "worker": "uptime",
+  "timingProfile": "five-second",
+  "windowMs": 60000
+}
+```
+
+```sh
+node scripts/worker-guard.mjs observe deploy/guard.local.json
+node scripts/worker-guard.mjs repair deploy/guard.local.json
+```
+
+Each invocation samples via the management API and checks the active version's `tick_state` binding. Observation is read-only. A stall requires the same overdue slot, generation and enabled registry throughout the window, an expired lease, at least two distinct sweep advances, enough advances for a registry rotation, and a recently moving sweep. Choose a window long enough to see a rotation with your registry size. `clock-inactive` directs investigation to the trigger. `prepared` means the selected delivery has consumed zero attempts. Check the build dispatch setting. The 60-second default is an observation policy.
+
+The receiver emits `fastly_tick.selection` when a conditional delivery reservation fails. Correlate its `atMs` with the sweep outcome. Its zero-based `workerIndex` identifies the entry in the registry observed by that receiver. The line contains the delivery read result, observed slot, lease deadline, target slot and reservation result. Capture the corresponding registry revision when investigating. A losing sweep never reaches these reservation sites.
+
+Repair rechecks the binding and observed records, reserves the stuck slot in `fastly-tick-ops-v1/<environment>/repair/<worker>`, then re-reads the records before submitting the exact bytes with the verified generation and `background_fetch=false`. A conditional insert or update of that one journal key coordinates all runners sharing the environment and store. Preserve it across restarts and releases. Its slot only advances. A conflict or lost response can consume the one allowed repair without refreshing the delivery. Re-run observation after an interruption. Preserve the evidence if a slot stays stuck.
+
+`recovered` requires an observed newer slot in durable `acked` state. Repair polls for one more window and records the observed ACK in its journal. A later run can confirm an ACK missed during that window. A newer pending slot or an accepted PUT alone leaves recovery unconfirmed. Investigate worker ACK mismatches against the receiver and worker invocation ID. Worker application progress has its own durable checkpoints.
+
+The command emits a JSON observation. Exit 2 flags a stall or a condition requiring follow-up. Exit 1 indicates an incomplete operation, including a transport failure with uncertain write outcome.
+
+[Fastly KV item API](https://www.fastly.com/documentation/reference/api/services/resources/kv-store-item/) · [Service resource links](https://www.fastly.com/documentation/reference/api/services/resource/)
