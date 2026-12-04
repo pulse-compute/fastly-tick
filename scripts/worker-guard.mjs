@@ -46,7 +46,7 @@ export function management(config, token, request = fetch) {
       assert.ok(bytes <= 65560, 'KV item exceeds wire limit')
       chunks.push(chunk)
     }
-    return { gen, raw: Buffer.concat(chunks), custom: r.headers.has('metadata') || r.headers.has('time_to_live_sec') }
+    return { gen, raw: Buffer.concat(chunks), custom: Boolean(r.headers.get('metadata')) || r.headers.has('time_to_live_sec') }
   }
   async function put(key, raw, gen) {
     const add = gen === null
