@@ -139,3 +139,16 @@ test('another delivery writer winning the second reservation prevents a retry se
   assert.equal(delivery(state).status, 'acked')
   assert.equal(delivery(state).attempts, 1)
 })
+
+test('retry ACK remains observable when its settlement is uncertain', () => {
+  for (const commit of [true, false]) {
+    let writes = 0
+    const r = retry({ fault(stage, detail) {
+      if (stage === 'insert' && detail.key === deliveryKey('uptime') && ++writes === 3) return { status: 1, commit }
+    } })
+    assert.equal(writes, 3)
+    assert.equal(r.result.headers['x-tick-dispatch'], 'acked')
+    assert.equal(r.record.status, commit ? 'acked' : 'pending')
+    assert.equal(r.record.attempts, 2)
+  }
+})
