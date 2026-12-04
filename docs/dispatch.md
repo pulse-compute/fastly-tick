@@ -57,6 +57,8 @@ the worker token nor sends a request.
 the same dedicated worker credential via **`tick_worker_secrets`**, plus an
 independent KV resource link **`worker_state`**.
 
+The fixture registers the same handler at `/__tick` and `/__tick/run` and imports its protocol validation from the [versioned worker helper](worker.md).
+
 Its entire fixture work is durably recording an authenticated, validated `uptime`
 slot invocation under `fastly-tick-fixture/<runId>`. Its test-only receipts are not
 the scheduler’s bounded per-worker delivery records. It returns 202 only after a

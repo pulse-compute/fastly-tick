@@ -17,7 +17,7 @@ const { executeFastlyNativePlatformCapabilities } = require(join(provider, 'test
 export const workerToken = 'fixture-worker-token-not-a-credential'
 export const runId = 'uptime:slot:60000'
 export const workerUrl = 'https://uptime.example.com/__tick/run'
-export const workerBinary = readFileSync(join(root, 'fixtures/worker/dist/bin/main.wasm'))
+const workerWasm = join(root, 'fixtures/worker/dist/bin/main.wasm')
 
 export function enabledReceiver({ shared = process.env.FASTLY_TICK_TEST_RECEIVER, timingProfile = 'standard' } = {}) {
   // The suite runner owns this temporary build; standalone commands still build
@@ -51,10 +51,10 @@ export function receiver(binary, { workerSecret = workerToken, fixture, delayMs 
   return { ...result, captured }
 }
 
-export function worker({ state = authority(), request, fault } = {}) {
+export function worker({ binary = readFileSync(workerWasm), state = authority(), request, fault } = {}) {
   state.stores.set('worker_state', state.stores.get('worker_state') ?? new Map())
   const calls = []
-  const result = executeFastlyNativePlatformCapabilities(workerBinary, {
+  const result = executeFastlyNativePlatformCapabilities(binary, {
     request: request ?? { method: 'POST', path: '/__tick/run', headers: {
       authorization: 'Bearer ' + workerToken, 'x-tick-invocation-id': runId,
       'x-tick-attempt': '1', 'content-type': 'application/json',

@@ -1,6 +1,6 @@
 {
   "name": "@pulse-compute/fastly-tick",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": false,
   "type": "module",
   "engines": {
@@ -34,7 +34,8 @@
     "verify": "npm run check && npm run verify:native",
     "check:package": "node scripts/package.mjs check",
     "pack:release": "node scripts/package.mjs pack",
-    "test:combined-acceptance": "node scripts/combined-acceptance.mjs"
+    "test:combined-acceptance": "node scripts/combined-acceptance.mjs",
+    "prepack": "tsc worker/index.ts --target ES2022 --module NodeNext --skipLibCheck --outDir dist/worker"
   },
   "dependencies": {
     "@pulse-compute/provider-fastly": "1.0.0-rc.1",
@@ -75,6 +76,16 @@
     "dist/pulse-build.json",
     "dist/report.json",
     "dist/report.html",
-    "npm-shrinkwrap.json"
-  ]
+    "npm-shrinkwrap.json",
+    "worker/*.ts",
+    "dist/worker/index.js"
+  ],
+  "exports": {
+    "./worker": {
+      "types": "./worker/index.ts",
+      "pulse": "./worker/index.ts",
+      "import": "./dist/worker/index.js"
+    },
+    "./*": "./*"
+  }
 }

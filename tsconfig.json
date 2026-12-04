@@ -4,6 +4,7 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "strict": true,
+    "paths": { "@pulse-compute/fastly-tick/worker": ["./worker/index.ts"] },
     "noEmit": true,
     "skipLibCheck": true
   },
