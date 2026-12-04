@@ -210,6 +210,8 @@ never activates it. Review then activate through Fastly. The health-check header
 contains the same dedicated probe token in service configuration; protect that
 configuration and rotate it together with the receiver Secret Store value.
 
+For current setting ownership, timing profile differences and proposed build inputs, see [receiver and worker settings](docs/settings.md).
+
 | Timing | Shipped value |
 | --- | --- |
 | Health-check interval / upstream timeout | 15,000 / 5,000ms |
