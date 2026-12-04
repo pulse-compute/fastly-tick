@@ -26,7 +26,7 @@ app.post('/__tick/run', async (ctx) => {
   if (attempt !== '1' && attempt !== '2' && attempt !== '3') return ctx.text('invalid invocation', { status: 400 })
   const input = await ctx.req.json<Invocation>('fixture.Invocation')
   if (input.worker !== 'uptime' || input.scheduledForMs < 0 ||
-      input.scheduledForMs > 253402300799999 || input.scheduledForMs % 15000 !== 0 ||
+      input.scheduledForMs > 253402300799999 || input.scheduledForMs % 5000 !== 0 ||
       runId !== 'uptime:slot:' + input.scheduledForMs) return ctx.text('invalid invocation', { status: 400 })
 
   // This fixture's complete work is durably recording an accepted invocation.

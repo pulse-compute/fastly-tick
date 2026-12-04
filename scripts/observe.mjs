@@ -1,5 +1,7 @@
 import { pathToFileURL } from 'node:url'
 
+import { timingSettings } from './settings.mjs'
+
 const maxEvents = 10000
 const maxInputBytes = 16 * 1024 * 1024
 const maxLineBytes = 4096
@@ -68,7 +70,7 @@ function latency(values) {
     maxMs: sorted.at(-1) ?? null }
 }
 
-export function summarize(events, source, coverage = {}) {
+export function summarize(events, source, coverage = {}, timingProfile = 'standard') {
   if (!['local', 'deployed'].includes(source)) throw new Error('Source must be local or deployed')
   const valid = events.slice(0, maxEvents).map(normalize).filter(Boolean)
   const probes = valid.filter(e => e.event === 'fastly_tick.probe')
@@ -82,7 +84,7 @@ export function summarize(events, source, coverage = {}) {
   for (let i = 1; i < times.length; i++) maxGap = Math.max(maxGap ?? 0, times[i] - times[i - 1])
   return {
     source, evidence: source === 'local' ? 'synthetic-local' : 'deployed-observations-unqualified',
-    liveGate: 'requires-operator-verification', configuredIntervalMs: 15000,
+    liveGate: 'requires-operator-verification', configuredIntervalMs: timingSettings(timingProfile).resolutionMs,
     timeRange: { firstAtMs: allTimes[0] ?? null, lastAtMs: allTimes.at(-1) ?? null },
     authenticatedProbes: probes.length, healthcheckTagged: tagged.length,
     otherProbes: probes.length - tagged.length, missingTimestamps: tagged.length - times.length,
@@ -146,10 +148,10 @@ export async function collect(input) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const source = process.argv[2]
   if (!['local', 'deployed'].includes(source)) {
-    console.error('Usage: <bounded stdout log stream> | node scripts/observe.mjs local|deployed')
+    console.error('Usage: <bounded stdout log stream> | node scripts/observe.mjs local|deployed [standard|five-second]')
     process.exitCode = 1
   } else {
     const { events, coverage } = await collect(process.stdin)
-    console.log(JSON.stringify(summarize(events, source, coverage), null, 2))
+    console.log(JSON.stringify(summarize(events, source, coverage, process.argv[3]), null, 2))
   }
 }

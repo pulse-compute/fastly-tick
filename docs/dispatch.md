@@ -43,7 +43,7 @@ redelivery; the current path never retries within a sweep. No incoming header ca
 Only status **202** with `x-tick-invocation-id` exactly matching the request is
 an ACK. Generic 200, another status, absent/empty/mismatched ID, and an ACK arriving
 at or after one second are unacknowledged. The body is never read, parsed, or
-treated as proof. There is no completion poll or immediate retry.
+treated as proof. Later-sweep retry is the default. See the [optional same-heartbeat policy](settings.md#same-heartbeat-retry).
 
 On handled application paths, the receiver remains `200 healthy`. An admitted
 sweep adds `x-tick-dispatch`: `disabled`, `secret-unavailable`, `clock-unavailable`,

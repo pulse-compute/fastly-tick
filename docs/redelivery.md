@@ -9,7 +9,7 @@ Wasm; no production gate or provider code is patched.
 
 ## Attempt policy
 
-A pending delivery is eligible for another attempt only when:
+With the default later-sweep policy a pending delivery is eligible for another attempt when:
 
 - Its ID and interval still describe the current UTC slot.
 - `attempts < maxAttempts` (registry limit 1–3, default 3).
@@ -18,8 +18,8 @@ A pending delivery is eligible for another attempt only when:
 
 CAS reserves the next attempt before sending. The request retains the same
 `runId` and `scheduledForMs`; only `x-tick-attempt` increases. Each reservation
-sets `nextAttemptAtMs = claimTime + 15000` and
-`inFlightUntilMs = claimTime + ackTimeoutMs + 500`. There is no same-sweep retry.
+sets `nextAttemptAtMs = claimTime + resolutionMs` and
+`inFlightUntilMs = claimTime + ackTimeoutMs + 500`. A worker can opt into the [same-heartbeat retry policy](settings.md#same-heartbeat-retry).
 A confirmed write is required: conflict, failed and unknown claims never send,
 even when an unknown write actually committed.
 

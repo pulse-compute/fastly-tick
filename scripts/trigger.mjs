@@ -2,8 +2,15 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
+import { timingSettings } from './settings.mjs'
+
 export function plan(input) {
-  const c = { ...input }
+  const timing = timingSettings(input.timingProfile)
+  const c = { healthcheckTimeoutMs: timing.healthcheckTimeoutMs, responseReserveMs: timing.responseReserveMs, ...input }
+  if (input.timingProfile !== undefined) {
+    assert.equal(c.healthcheckTimeoutMs, timing.healthcheckTimeoutMs, 'Health-check timeout differs from timingProfile')
+    assert.equal(c.responseReserveMs, timing.responseReserveMs, 'Response reserve differs from timingProfile')
+  }
   for (const key of ['triggerServiceId', 'receiverServiceId']) {
     assert.match(c[key] || '', /^[a-zA-Z0-9]{10,64}$/, `Set ${key}`)
   }
@@ -16,7 +23,7 @@ export function plan(input) {
     assert.ok(Number.isSafeInteger(c[key]) && c[key] > 0, `Invalid ${key}`)
   }
   assert.ok(c.dispatches <= 2 && c.ackTimeoutMs <= 1000, 'Initial dispatch budget is at most 2 × 1000 ms')
-  assert.ok(c.healthcheckTimeoutMs < 15000, 'Timeout must fit within the 15-second interval')
+  assert.ok(c.healthcheckTimeoutMs < timing.resolutionMs, 'Timeout must fit within the configured interval')
   const plannedWorkMs = c.kvBudgetMs + c.dispatches * c.ackTimeoutMs + c.overheadMs
   assert.ok(plannedWorkMs + c.responseReserveMs <= c.healthcheckTimeoutMs, 'Insufficient response reserve')
   return {
@@ -25,7 +32,7 @@ export function plan(input) {
     budget: { plannedWorkMs, responseReserveMs: c.responseReserveMs, healthcheckTimeoutMs: c.healthcheckTimeoutMs },
     healthcheck: {
       name: 'tick_probe', host: c.receiverHost, path: '/__tick/probe', method: 'GET',
-      http_version: '1.1', check_interval: 15000, timeout: c.healthcheckTimeoutMs,
+      http_version: '1.1', check_interval: timing.resolutionMs, timeout: c.healthcheckTimeoutMs,
       expected_response: 200, window: 5, threshold: 3, initial: 3,
       headers: ['x-tick-probe-token: <runtime-secret>', 'x-tick-probe-kind: healthcheck'],
     },

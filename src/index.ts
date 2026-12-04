@@ -37,7 +37,8 @@ app.get('/__tick/probe', async (ctx) => {
   // Static app settings. Rebuild after changing them. The provider has no trusted
   // executing-PoP API: all mode works; any filtering mode must skip before KV.
   const popMode = 'all'
-  const resolutionMs = 15000
+  const resolutionMs = /* @build resolutionMs */ 15000
+  const dispatchEnabled = /* @build dispatchEnabled */ false
   const kvBudgetMs = 1500
   // Caller-supplied kind and location headers carry no admission authority.
   if (clock.status === 'ok') {
@@ -132,7 +133,7 @@ app.get('/__tick/probe', async (ctx) => {
     } else if (beforeClaim.unixEpochMs < clock.unixEpochMs ||
                beforeClaim.unixEpochMs - clock.unixEpochMs >= kvBudgetMs) {
       admission = 'budget-exhausted'
-    } else if (resolutionMs < 15000 || resolutionMs % 1 !== 0 ||
+    } else if (resolutionMs < 5000 || resolutionMs % 1 !== 0 ||
                beforeClaim.unixEpochMs + resolutionMs > 253402300799999) {
       admission = 'invalid-settings'
     } else {
@@ -168,7 +169,6 @@ app.get('/__tick/probe', async (ctx) => {
   // Native log delivery is deferred. No generation, token, or raw KV payload is exposed.
   if (admission === 'admitted') {
     // Keep the fixed descriptor disabled until deployed dispatch qualification.
-    const dispatchEnabled = false
     const requestWorkBudgetMs = 4000
     let dispatch = dispatchEnabled ? 'not-due' : 'disabled'
     let ackLatencyMs = -1
@@ -202,7 +202,7 @@ app.get('/__tick/probe', async (ctx) => {
         for (let i = 0; i < 8 && i < registry.workers.length; i++) {
           const item = registry.workers[i]
           if (item.id.length < 1 || item.id.length > 32 ||
-              item.everyMs < 15000 || item.everyMs > 86400000 || item.everyMs % 15000 !== 0 ||
+              item.everyMs < resolutionMs || item.everyMs > 86400000 || item.everyMs % resolutionMs !== 0 ||
               item.backend !== 'uptime' || item.path !== '/__tick/run' || item.method !== 'POST' ||
               item.authSecretRef !== 'UPTIME_TICK_TOKEN' || item.headers !== undefined ||
               item.ackTimeoutMs < 1 || item.ackTimeoutMs > 1000 || item.ackTimeoutMs % 1 !== 0 ||
@@ -232,6 +232,9 @@ app.get('/__tick/probe', async (ctx) => {
           const deliveries = ctx.kv<Delivery>('tick')
           // Native admits only selected read effects in loops. Keep two explicit
           // conditional-write/send blocks, matching the hard two-worker cap.
+          let retryFence = -1
+          let retryAtMs = -1
+          let retryDroppedSlot = -1
           if (first >= 0) {
             const item = registry.workers[first]
             const beforeRead = await ctx.time.now()
@@ -254,7 +257,7 @@ app.get('/__tick/probe', async (ctx) => {
                 ctx.state.set('tickPhase', 'delivery')
                 ctx.encodeJson(deliveryRead.value, 'tick.Delivery')
                 const old = deliveryRead.value
-                if (old.version !== 1 || old.everyMs < 15000 || old.everyMs > 86400000 || old.everyMs % 15000 !== 0 ||
+                if (old.version !== 1 || old.everyMs < 5000 || old.everyMs > 86400000 || old.everyMs % 5000 !== 0 ||
                     old.scheduledForMs < 0 || old.scheduledForMs > 253402300799999 || old.scheduledForMs % old.everyMs !== 0 ||
                     old.runId !== item.id + ':slot:' + old.scheduledForMs ||
                     (old.status !== 'pending' && old.status !== 'acked' && old.status !== 'exhausted') ||
@@ -333,9 +336,22 @@ app.get('/__tick/probe', async (ctx) => {
                                  beforeSend.unixEpochMs + item.ackTimeoutMs > candidateDelivery.inFlightUntilMs) dispatch = 'budget-exhausted'
                         else {
                           // Only the compiled destination and reserved headers have authority.
+                          let headerWaitMs = item.ackTimeoutMs
+                          if (second === -1 && item.sameHeartbeatRetry === true && attemptNumber === 1 && item.maxAttempts >= 2 &&
+                              candidateDelivery.inFlightUntilMs + item.ackTimeoutMs + 500 < clock.unixEpochMs + requestWorkBudgetMs &&
+                              candidateDelivery.inFlightUntilMs + item.ackTimeoutMs < scheduledForMs + item.everyMs) {
+                            // Continue waiting for absent headers through the lease fence.
+                            // ACK acceptance below still uses the original deadline.
+                            headerWaitMs = candidateDelivery.inFlightUntilMs - beforeSend.unixEpochMs
+                            ctx.state.set('retryWorker', '' + item.id)
+                            ctx.state.set('retryClaim', '' + ctx.encodeJson(candidateDelivery, 'tick.Delivery'))
+                            ctx.state.set('retryStart', '' + clock.unixEpochMs)
+                            ctx.state.set('retryAckMs', '' + item.ackTimeoutMs)
+                            ctx.state.set('retryLimit', '' + item.maxAttempts)
+                          }
                           ctx.state.set('tickPhase', 'dispatch')
                           const response = await ctx.fetch('https://uptime.example.com/__tick/run', {
-                            method: 'POST', timeoutMs: item.ackTimeoutMs,
+                            method: 'POST', timeoutMs: headerWaitMs,
                             headers: {
                               authorization: 'Bearer ' + workerToken, 'x-tick-invocation-id': runId,
                               'x-tick-attempt': '' + attemptNumber, 'x-tick-source': 'fastly-tick', 'content-type': 'application/json',
@@ -381,6 +397,13 @@ app.get('/__tick/probe', async (ctx) => {
                                       droppedScheduledForMs,
                                     })
                                     if (settled.status === 'stored' && outcome === 'exhausted') exhausted++
+                                    if (settled.status === 'stored' && outcome === 'pending' && item.sameHeartbeatRetry === true &&
+                                        second === -1 && attemptNumber === 1) {
+                                      retryFence = candidateDelivery.inFlightUntilMs
+                                      retryAtMs = candidateDelivery.nextAttemptAtMs
+                                      retryDroppedSlot = droppedScheduledForMs
+                                      second = first
+                                    }
                                   }
                                 }
                               }
@@ -398,7 +421,9 @@ app.get('/__tick/probe', async (ctx) => {
             const item = registry.workers[second]
             const beforeRead = await ctx.time.now()
             if (beforeRead.status !== 'ok' || beforeRead.unixEpochMs < clock.unixEpochMs ||
-                beforeRead.unixEpochMs - clock.unixEpochMs >= kvBudgetMs) registryStatus = 'budget-exhausted'
+                beforeRead.unixEpochMs - clock.unixEpochMs >= (retryFence >= 0 ? requestWorkBudgetMs - item.ackTimeoutMs - 500 : kvBudgetMs) ||
+                (retryFence >= 0 && (beforeRead.unixEpochMs < retryFence ||
+                 beforeRead.unixEpochMs + item.ackTimeoutMs >= clock.unixEpochMs - clock.unixEpochMs % item.everyMs + item.everyMs))) registryStatus = 'budget-exhausted'
             else {
               const scheduledForMs = clock.unixEpochMs - (clock.unixEpochMs % item.everyMs)
               const runId = item.id + ':slot:' + scheduledForMs
@@ -416,7 +441,7 @@ app.get('/__tick/probe', async (ctx) => {
                 ctx.state.set('tickPhase', 'delivery')
                 ctx.encodeJson(deliveryRead.value, 'tick.Delivery')
                 const old = deliveryRead.value
-                if (old.version !== 1 || old.everyMs < 15000 || old.everyMs > 86400000 || old.everyMs % 15000 !== 0 ||
+                if (old.version !== 1 || old.everyMs < 5000 || old.everyMs > 86400000 || old.everyMs % 5000 !== 0 ||
                     old.scheduledForMs < 0 || old.scheduledForMs > 253402300799999 || old.scheduledForMs % old.everyMs !== 0 ||
                     old.runId !== item.id + ':slot:' + old.scheduledForMs ||
                     (old.status !== 'pending' && old.status !== 'acked' && old.status !== 'exhausted') ||
@@ -441,17 +466,20 @@ app.get('/__tick/probe', async (ctx) => {
                       retire = true
                       attemptNumber = old.attempts
                       previousRetryAtMs = old.nextAttemptAtMs
-                    } else if (old.nextAttemptAtMs <= beforeRead.unixEpochMs) {
+                    } else if (retryFence < 0 ? old.nextAttemptAtMs <= beforeRead.unixEpochMs :
+                               old.attempts === 1 && old.inFlightUntilMs === 0 &&
+                               old.nextAttemptAtMs === retryAtMs && old.droppedScheduledForMs === retryDroppedSlot) {
                       retry = true
                       attemptNumber = old.attempts + 1
                     }
                   }
                 }
               }
-              if (eligible || ready || retry || retire) {
+              if (retryFence >= 0 ? retry : eligible || ready || retry || retire) {
                 const beforeWrite = await ctx.time.now()
                 if (beforeWrite.status !== 'ok' || beforeWrite.unixEpochMs < beforeRead.unixEpochMs ||
-                    beforeWrite.unixEpochMs - clock.unixEpochMs >= kvBudgetMs) registryStatus = 'budget-exhausted'
+                    beforeWrite.unixEpochMs - clock.unixEpochMs >= (retryFence >= 0 ? requestWorkBudgetMs - item.ackTimeoutMs - 500 : kvBudgetMs) ||
+                    (retryFence >= 0 && beforeWrite.unixEpochMs + item.ackTimeoutMs >= scheduledForMs + item.everyMs)) registryStatus = 'budget-exhausted'
                 else if (scheduledForMs + item.everyMs > 253402300799999 ||
                          beforeWrite.unixEpochMs + resolutionMs > 253402300799999) registryStatus = 'invalid-slot'
                 else {
@@ -492,7 +520,8 @@ app.get('/__tick/probe', async (ctx) => {
                         const beforeSend = await ctx.time.now()
                         if (beforeSend.status !== 'ok' || beforeSend.unixEpochMs < beforeWrite.unixEpochMs) dispatch = 'clock-unavailable'
                         else if (beforeSend.unixEpochMs - clock.unixEpochMs >= requestWorkBudgetMs - item.ackTimeoutMs - 500 ||
-                                 beforeSend.unixEpochMs + item.ackTimeoutMs > candidateDelivery.inFlightUntilMs) dispatch = 'budget-exhausted'
+                                 beforeSend.unixEpochMs + item.ackTimeoutMs > candidateDelivery.inFlightUntilMs ||
+                                 (retryFence >= 0 && beforeSend.unixEpochMs + item.ackTimeoutMs >= scheduledForMs + item.everyMs)) dispatch = 'budget-exhausted'
                         else {
                           // Only the compiled destination and reserved headers have authority.
                           ctx.state.set('tickPhase', 'dispatch')
@@ -679,7 +708,7 @@ app.get('/__tick/status', async (ctx) => {
         const value = delivery.value
         if (value.version !== 1 || value.scheduledForMs < 0 || value.scheduledForMs > 253402300799999 ||
             value.scheduledForMs % 1 !== 0 || value.runId !== workerId + ':slot:' + value.scheduledForMs ||
-            value.everyMs < 15000 || value.everyMs > 86400000 || value.everyMs % 15000 !== 0 ||
+            value.everyMs < 5000 || value.everyMs > 86400000 || value.everyMs % 5000 !== 0 ||
             value.scheduledForMs % value.everyMs !== 0 ||
             (value.status !== 'pending' && value.status !== 'acked' && value.status !== 'exhausted') ||
             value.attempts < 0 || value.attempts > 3 || value.attempts % 1 !== 0 ||
@@ -699,12 +728,15 @@ app.get('/__tick/status', async (ctx) => {
       }
     }
   }
+  const resolutionMs = /* @build resolutionMs */ 15000
+  const dispatchEnabled = /* @build dispatchEnabled */ false
+  const responseReserveMs = /* @build responseReserveMs */ 1000
+  const healthcheckTimeoutMs = /* @build healthcheckTimeoutMs */ 5000
   return ctx.json({
-    schema: 'fastly-tick.status.v1', observedAtMs: clock.unixEpochMs, scope: 'current-persisted-records',
-    // Mirror the shipped probe settings. Update these when qualifying/enabling dispatch.
-    dispatch: 'disabled', popMode: 'all', receiverPop: 'unavailable',
-    logging: 'deferred', liveGate: 'deferred', resolutionMs: 15000, kvBudgetMs: 1500, requestWorkBudgetMs: 4000,
-    responseReserveMs: 1000, healthcheckTimeoutMs: 5000, ackTimeoutCapMs: 1000, maxSends: 2,
+    schema: 'fastly-tick.status.v1', timingProfile: /* @build timingProfile */ "standard", observedAtMs: clock.unixEpochMs, scope: 'current-persisted-records',
+    dispatch: dispatchEnabled ? 'enabled' : 'disabled', popMode: 'all', receiverPop: 'unavailable',
+    logging: 'deferred', liveGate: 'deferred', resolutionMs, kvBudgetMs: 1500, requestWorkBudgetMs: 4000,
+    responseReserveMs, healthcheckTimeoutMs, ackTimeoutCapMs: 1000, maxSends: 2,
     sweepRead, nextSweepAtMs, workerId, deliveryRead, deliveryStatus, scheduledForMs,
     attempts, nextAttemptAtMs, inFlightUntilMs, droppedScheduledForMs,
   }, { schema: 'tick.Status', headers: { 'cache-control': 'no-store' } })
@@ -714,8 +746,69 @@ app.error(async (error, ctx, next) => {
   const code = (error as { code?: string }).code
   if (ctx.state.get('tickPhase') === 'dispatch' &&
       (code === 'PULSE_FETCH_NETWORK' || code === 'PULSE_FETCH_TIMEOUT')) {
-    // The attempt may have reached the worker. Leave its pending lease intact;
-    // never ACK, settle, or retry after an uncertain transport/header outcome.
+    const worker = ctx.state.get('retryWorker') || ''
+    if (worker !== '') {
+      ctx.state.set('retryWorker', '')
+      const expected = ctx.state.get('retryClaim') || ''
+      const claim = ctx.decodeJson<Delivery>(expected, 'tick.Delivery')
+      const ackMs = +(ctx.state.get('retryAckMs') || '0')
+      const started = +(ctx.state.get('retryStart') || '0')
+      const deadline = started + 4000 - 500
+      const slotEnd = claim.scheduledForMs + claim.everyMs
+      const now = await ctx.time.now()
+      if (now.status === 'ok' && now.unixEpochMs >= claim.inFlightUntilMs &&
+          now.unixEpochMs + ackMs < deadline && now.unixEpochMs + ackMs < slotEnd) {
+        const deliveries = ctx.kv<Delivery>('tick')
+        const key = 'fastly-tick-v1/delivery/' + worker
+        const found = await deliveries.getVersioned(key)
+        if (found.status === 'found' && ctx.encodeJson(found.value, 'tick.Delivery') === expected) {
+          const token = await ctx.secret.get('UPTIME_TICK_TOKEN')
+          let valid = true
+          if (!token || token.length < 32 || token.length > 256) valid = false
+          else for (let i = 0; i < 256 && i < token.length; i++) {
+            if (token[i] <= ' ' || token[i] > '~') valid = false
+          }
+          const reserve = await ctx.time.now()
+          if (valid && reserve.status === 'ok' && reserve.unixEpochMs >= now.unixEpochMs &&
+              reserve.unixEpochMs + ackMs < deadline && reserve.unixEpochMs + ackMs < slotEnd) {
+            const nextClaim = { version: 1, runId: claim.runId, scheduledForMs: claim.scheduledForMs, everyMs: claim.everyMs,
+              status: 'pending', attempts: 2, nextAttemptAtMs: reserve.unixEpochMs + /* @build resolutionMs */ 15000,
+              inFlightUntilMs: reserve.unixEpochMs + ackMs + 500, droppedScheduledForMs: claim.droppedScheduledForMs }
+            const saved = await deliveries.compareAndSwap(key, found.generation, nextClaim)
+            const sendAt = await ctx.time.now()
+            if (saved.status === 'stored' && sendAt.status === 'ok' && sendAt.unixEpochMs >= reserve.unixEpochMs &&
+                sendAt.unixEpochMs + ackMs <= nextClaim.inFlightUntilMs &&
+                sendAt.unixEpochMs + ackMs < deadline && sendAt.unixEpochMs + ackMs < slotEnd) {
+              ctx.state.set('tickPhase', 'retry-dispatch')
+              const reply = await ctx.fetch('https://uptime.example.com/__tick/run', {
+                method: 'POST', timeoutMs: ackMs, headers: {
+                  authorization: 'Bearer ' + token, 'x-tick-invocation-id': claim.runId,
+                  'x-tick-attempt': '2', 'x-tick-source': 'fastly-tick', 'content-type': 'application/json',
+                }, body: '{"worker":"' + worker + '","scheduledForMs":' + claim.scheduledForMs + '}' })
+              const seen = await ctx.time.now()
+              if (seen.status === 'ok' && seen.unixEpochMs >= sendAt.unixEpochMs && seen.unixEpochMs < deadline) {
+                const late = seen.unixEpochMs - sendAt.unixEpochMs >= ackMs
+                const accepted = !late && reply.status === 202 && reply.header('x-tick-invocation-id') === claim.runId
+                const outcome = accepted ? 'acked' : ctx.state.get('retryLimit') === '2' ? 'exhausted' : 'pending'
+                const current = await deliveries.getVersioned(key)
+                const finalTime = await ctx.time.now()
+                if (current.status === 'found' && ctx.encodeJson(current.value, 'tick.Delivery') === ctx.encodeJson(nextClaim, 'tick.Delivery') &&
+                    finalTime.status === 'ok' && finalTime.unixEpochMs >= seen.unixEpochMs && finalTime.unixEpochMs < deadline) {
+                  const final = await deliveries.compareAndSwap(key, current.generation, {
+                    version: 1, runId: claim.runId, scheduledForMs: claim.scheduledForMs, everyMs: claim.everyMs,
+                    status: outcome, attempts: 2, nextAttemptAtMs: nextClaim.nextAttemptAtMs,
+                    inFlightUntilMs: 0, droppedScheduledForMs: claim.droppedScheduledForMs })
+                  if (final.status === 'stored') return ctx.text('healthy', { headers: {
+                    'cache-control': 'no-store', 'x-tick-admission': 'admitted',
+                    'x-tick-dispatch': accepted ? 'acked' : late ? 'late-ack' : 'unacknowledged', 'x-tick-redeliveries': '1' } })
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    // Preserve the pending claim whenever the optional retry could not settle.
     ctx.log.warn(code === 'PULSE_FETCH_TIMEOUT'
       ? '{"event":"fastly_tick.dispatch_error","receiver":"fastly-tick","reason":"timeout"}'
       : '{"event":"fastly_tick.dispatch_error","receiver":"fastly-tick","reason":"transport"}')
@@ -743,4 +836,13 @@ app.error(async (error, ctx, next) => {
   return next(error)
 })
 
+app.error(async (error, ctx, next) => {
+  const code = (error as { code?: string }).code
+  if (ctx.state.get('tickPhase') === 'retry-dispatch' &&
+      (code === 'PULSE_FETCH_NETWORK' || code === 'PULSE_FETCH_TIMEOUT')) {
+    return ctx.text('healthy', { headers: { 'cache-control': 'no-store', 'x-tick-admission': 'admitted',
+      'x-tick-dispatch': 'unacknowledged', 'x-tick-dispatch-error': code === 'PULSE_FETCH_TIMEOUT' ? 'timeout' : 'transport' } })
+  }
+  return next(error)
+})
 export default app

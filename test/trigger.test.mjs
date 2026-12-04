@@ -87,3 +87,14 @@ test('observation keeps configured cadence separate from merged measured gaps', 
   assert.equal(summarize([], 'deployed').maxObservedGapMs, null)
   assert.notEqual(result.liveGate, 'passed')
 })
+
+test('five-second trigger and observer agree on the named profile', () => {
+  const { healthcheckTimeoutMs, responseReserveMs, ...base } = config
+  const p = plan({ ...base, timingProfile: 'five-second' })
+  assert.equal(p.healthcheck.check_interval, 5000)
+  assert.equal(p.backend.first_byte_timeout, 4500)
+  assert.equal(p.budget.plannedWorkMs + p.budget.responseReserveMs, 4500)
+  assert.equal(summarize([], 'local', {}, 'five-second').configuredIntervalMs, 5000)
+  assert.throws(() => plan({ ...config, timingProfile: 'five-second', healthcheckTimeoutMs: 5000 }))
+  assert.throws(() => plan({ ...config, timingProfile: 'unknown' }))
+})
