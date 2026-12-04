@@ -6,6 +6,7 @@ export interface Sweep { version: number; nextSweepAtMs: number; nextWorkerIndex
 export interface Worker {
   id: string; enabled: boolean; everyMs: number; backend: string; path: string
   method: string; authSecretRef: string; ackTimeoutMs: number; maxAttempts: number
+  sameHeartbeatRetry?: boolean
   headers?: ScalarRecord
 }
 export interface Registry { schema: string; workers: Worker[] }
@@ -23,7 +24,7 @@ export interface Observation {
   dispatchLatenessMs: number; responseElapsedMs: number
 }
 export interface Status {
-  schema: string; observedAtMs: number; scope: string; dispatch: string; popMode: string
+  schema: string; timingProfile: string; observedAtMs: number; scope: string; dispatch: string; popMode: string
   receiverPop: string; logging: string; liveGate: string; resolutionMs: number
   kvBudgetMs: number; requestWorkBudgetMs: number; responseReserveMs: number
   healthcheckTimeoutMs: number; ackTimeoutCapMs: number; maxSends: number

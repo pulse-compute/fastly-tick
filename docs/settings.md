@@ -1,33 +1,42 @@
 # Receiver and worker settings
 
-## Current behavior
+## Build a receiver
 
-The receiver embeds its sweep resolution at build time. Each worker has a separate period in the KV registry. For example, a 60-second worker on a 15-second receiver has one delivery slot per minute. Additional probes in that minute can compete for a sweep or retry an eligible pending delivery.
+`npm run build` builds the standard receiver with outbound dispatch disabled. To select a profile, write a local JSON file such as `deploy/build.local.json`:
 
-| Setting | Current owner and behavior |
-| --- | --- |
-| Sweep and trigger interval | The receiver, standalone trigger planner and observation summary each use 15,000 ms. Terraform supports both 15,000 ms (`standard`) and 5,000 ms (`five-second`). Selecting a Terraform profile changes infrastructure only. |
-| Worker period (`everyMs`) | Registry field, from one receiver interval through 86,400,000 ms, in whole multiples of the interval. The shipped registry reader, both delivery selection paths, the status reader and the example worker's slot validator encode the 15,000 ms assumption. |
-| Time budgets | The receiver allows 1,500 ms for KV and 4,000 ms for work. Standard timing allows 5,000 ms for the probe with 1,000 ms reserved for the response. Five-second infrastructure allows 4,500 ms for the probe, leaving 500 ms after a 4,000 ms work budget. Worker backend first-byte timeouts are 1,000 and 3,000 ms respectively. The receiver separately enforces the worker ACK deadline. |
-| Dispatch and pause | The receiver build gates outbound sends. The shipping build disables dispatch. The registry's `enabled` flag controls one worker. The status handler independently reports a literal `disabled`. Terraform activation selects a service version. |
-| Redelivery | Registry `maxAttempts` is 1–3 including the initial send, and `ackTimeoutMs` is 1–1,000. The receiver retries on a later eligible sweep while the slot is current. The registry schema has no `sameHeartbeatRetry` field. |
-| Scheduling bounds | The receiver considers up to eight registry entries and selects up to two candidates per sweep. The destination, method, path and secret binding are fixed in the build. |
+```json
+{
+  "timingProfile": "five-second",
+  "dispatchEnabled": false
+}
+```
 
-### Local receiver observations
+```sh
+npm run build:profile -- deploy/build.local.json /tmp/tick-candidate
+```
 
-Using the dispatch-enabled Wasm fixture from upstream commit `1d41761`, a five-second worker yielded `registry=invalid` and zero sends. At a 60-second worker period, a synthetic HTTP 503 produced one send and a pending delivery with either an omitted retry flag or `sameHeartbeatRetry: true`. Both registries read as ready. In a separate case the same build acknowledged a matching 202, then reported `dispatch=disabled` on its status route. These observations used the local Fastly ABI test host.
+Use a fresh output directory. The command compiles an isolated copy of the receiver with the installed toolchain. Its `dist/receiver-settings.json` records the effective settings and SHA-256 of `dist/bin/main.wasm`. Pass `dist/timing.tfvars.json` to the Terraform plan with `-var-file` and supply the reviewed archive and archive digest as usual. For standalone trigger setup, set `timingProfile` in the trigger JSON. For offline observation, pass the profile as the final argument, for example `node scripts/observe.mjs deployed five-second`.
 
-## Proposed configuration
+| Timing (ms) | standard | five-second |
+| --- | ---: | ---: |
+| Sweep resolution and trigger interval | 15,000 | 5,000 |
+| Health check and trigger backend timeout | 5,000 | 4,500 |
+| Response reserve | 1,000 | 500 |
+| Receiver work budget | 4,000 | 4,000 |
+| Receiver KV budget | 1,500 | 1,500 |
+| Worker backend first-byte timeout | 1,000 | 3,000 |
+| Maximum worker ACK deadline | 1,000 | 1,000 |
 
-Use one named build input, `timingProfile`, initially accepting the two existing Terraform names. Default to `standard`. The release process should use the resolved profile for the receiver artifact, trigger plan and Terraform input. Include the profile and effective values alongside the artifact hash. The authenticated status handler should report the values used by the executing receiver. The observation tool should take its configured interval from the selected profile and calculate observed gaps independently.
+The default profile is `standard`. Both profiles default dispatch off. The authenticated status route reports the executing build's `timingProfile`, `dispatch` switch and time budgets. A registry entry can pause its worker independently. Terraform activation selects which service version serves.
 
-Keep the receiver-wide dispatch switch explicit and default it off for either timing profile. Report it separately from each worker's pause state. Operators can then distinguish a paused worker from a receiver built with sends disabled.
+## Worker settings and profile changes
 
-Keep `everyMs`, `enabled`, `ackTimeoutMs` and `maxAttempts` on the worker record. Introduce `sameHeartbeatRetry` as an optional worker boolean when retry execution is implemented. Omission or false preserves later-sweep behavior. True permits a second attempt only when the same invocation is still current, the previous attempt's lease has expired, another conditional reservation succeeds, the attempt and two-send limits allow it, and the remaining slot and request budgets cover the ACK. Preserve capacity for a second eligible worker. Waiting through a lease cannot extend the first attempt's ACK deadline.
+A worker's `everyMs` must be a whole multiple of the current sweep resolution, up to 86,400,000 ms. For example, a 60-second worker on a five-second receiver still has one delivery slot per minute. The registry also owns `enabled`, `ackTimeoutMs` (1–1,000), and `maxAttempts` (1–3 including the first send).
 
-## Verification before adopting a profile
+Both profiles recognize persisted deliveries on the five-second grid. On a profile switch, install worker periods valid for the target profile. The new receiver respects the existing sweep deadline and live delivery lease. For a changed period it can reserve only a strictly newer aligned slot. Replacing an expired pending slot records its dropped timestamp. This compatibility applies to receivers built with profile support. An older binary with the original 15-second-only reader can reject a five-second record.
 
-- Exercise a five-second worker at a slot such as 65,000 ms. A slot at 60,000 ms aligns with both profiles and can hide a stale 15-second assumption in the example worker.
-- Run enabled and disabled receiver builds with enabled and paused workers. Compare the status fields with actual reservation and send outcomes.
-- Check legacy registries with the retry field omitted, explicit false, and opt-in with one and two eligible workers. Exercise late ACK, lease expiry, reservation conflict, exhausted attempts and insufficient time for a second send.
-- Check persisted records across profile changes in both directions. A five-second delivery is currently invalid to the standard reader. Define how a returning standard build handles it before switching profiles on an existing store.
+## Same-heartbeat retry
+
+Set `sameHeartbeatRetry: true` on an individual worker to permit a second attempt during one admitted sweep. Omission or false uses later-sweep redelivery. The receiver considers this option on attempt one, when the worker is the only enabled candidate and its attempt limit permits a second send. It retains the original ACK deadline. When time permits it can wait for absent headers through the first attempt's lease deadline. An early rejection or transport error can leave the retry for a later sweep.
+
+A second send requires the original lease to have elapsed, enough time for the ACK within the current slot and work budget, and a confirmed conditional reservation for the same invocation. Contention or an uncertain reservation ends the retry. A second transport failure leaves the new claim available for normal recovery after its lease. The two-send limit applies to the entire sweep.

@@ -39,9 +39,10 @@ Pulse KV value. Provisioning the store/registry is an operator action.
 | Total workers | 0–8; reject an oversized list, never slice it |
 | IDs | Unique, 1–32 lowercase ASCII letters, digits, `_` or `-` |
 | Enablement | Required boolean; false leaves its delivery record untouched |
-| Interval | Integer multiple of 15,000ms, from 15,000 to 86,400,000ms |
+| Interval | One or more whole receiver intervals, up to 86,400,000ms |
 | ACK timeout | Integer 1–1,000ms; default example 1,000ms |
 | Attempts | Integer 1–3; default example 3; bounded retry policy in FT-05 |
+| Same-heartbeat retry | Optional boolean `sameHeartbeatRetry`, default false. See [retry eligibility](settings.md#same-heartbeat-retry). |
 | Destination | Exactly `uptime`, `POST`, `/__tick/run`, `UPTIME_TICK_TOKEN` |
 | Custom headers | Unsupported; reject even an empty `headers` object |
 | Document | Schema-bound, at most 8 KiB encoded declared content |

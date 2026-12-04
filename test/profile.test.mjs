@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import test, { after } from 'node:test'
+import { authority, execute, token } from './admission-fixture.mjs'
+import { enabledReceiver, worker, workerToken, workerUrl } from './dispatch-fixture.mjs'
+import { delivery, deliveryKey, entry, registry, registryKey, registryState, seed } from './registry-fixture.mjs'
+
+const fast = enabledReceiver({ timingProfile: 'five-second' })
+const standard = enabledReceiver()
+after(() => { fast.cleanup(); standard.cleanup() })
+const secrets = { TICK_PROBE_TOKEN: token, UPTIME_TICK_TOKEN: workerToken }
+const fastWorker = options => entry('uptime', { everyMs: 5000, ...options })
+
+function probe(binary, state, nowMs, fixture = {}, options = {}) {
+  return execute({ binary, state, nowMs, secrets, fixtures: { [workerUrl]: fixture }, ...options })
+}
+function status(binary, state) {
+  return JSON.parse(execute({ binary, state, path: '/__tick/status', headers: {
+    'x-tick-probe-token': token, 'x-tick-worker-id': 'uptime',
+  } }).response.body)
+}
+
+test('profile metadata, effective status and dispatch agree at a five-second-only boundary', () => {
+  const dist = dirname(dirname(fast.wasmPath))
+  const metadata = JSON.parse(readFileSync(join(dist, 'receiver-settings.json')))
+  assert.equal(metadata.wasmSha256, createHash('sha256').update(fast.binary).digest('hex'))
+  assert.deepEqual(JSON.parse(readFileSync(join(dist, 'timing.tfvars.json'))), { timing_profile: 'five-second' })
+  const state = registryState(registry([fastWorker({ enabled: false })]))
+  const paused = probe(fast.binary, state, 60000)
+  assert.equal(paused.outboundRequests.length, 0)
+  seed(state, registryKey, registry([fastWorker({})]))
+  const fixture = {}
+  const result = probe(fast.binary, state, 65000, fixture, { onOutboundRequest(request) {
+    const reply = worker({ request: { method: request.method, path: '/__tick/run', headers: request.headers, body: request.body } })
+    fixture.status = reply.response.status
+    fixture.headers = Object.fromEntries(reply.response.headers)
+  } })
+  assert.equal(result.headers['x-tick-dispatch'], 'acked')
+  const observed = status(fast.binary, state)
+  assert.equal(observed.scheduledForMs, 65000)
+  for (const field of ['timingProfile', 'resolutionMs', 'responseReserveMs', 'healthcheckTimeoutMs']) {
+    assert.equal(observed[field], metadata[field])
+  }
+  assert.equal(observed.dispatch, 'enabled')
+  assert.equal(status(undefined, authority()).dispatch, 'disabled')
+  assert.equal(status(standard.binary, authority()).resolutionMs, 15000)
+})
+
+test('switch profiles with a pending record and keep its slot and lease fences', () => {
+  const state = registryState(registry([fastWorker({})]))
+  probe(fast.binary, state, 65000, { neverHeaders: true })
+  const old = delivery(state)
+  assert.equal(old.scheduledForMs, 65000)
+  assert.ok(old.inFlightUntilMs > 65000)
+  assert.equal(status(standard.binary, state).deliveryRead, 'found')
+  seed(state, registryKey, registry([entry('uptime', { everyMs: 15000 })]))
+  assert.equal(probe(standard.binary, state, 70000).outboundRequests.length, 0)
+  assert.deepEqual(delivery(state), old)
+  const ack = slot => ({ status: 202, headers: { 'x-tick-invocation-id': 'uptime:slot:' + slot } })
+  assert.equal(probe(standard.binary, state, 85000, ack(75000)).headers['x-tick-dispatch'], 'acked')
+  assert.equal(delivery(state).droppedScheduledForMs, 65000)
+  seed(state, registryKey, registry([fastWorker({})]))
+  assert.equal(probe(fast.binary, state, 100000, ack(100000)).headers['x-tick-dispatch'], 'acked')
+})
+
+function retry({ workerOptions = {}, workers, firstDelay = 1500, secondStatus = 202, secondDelay = 0, nowMs = 65000, fault } = {}) {
+  const state = registryState(registry(workers ?? [fastWorker({ sameHeartbeatRetry: true, ...workerOptions })]))
+  const attempts = []
+  const fixture = { delayMs: firstDelay, headers: {}, status: 202 }
+  const result = probe(fast.binary, state, nowMs, fixture, { fault, onOutboundRequest(request) {
+    const headers = Object.fromEntries(request.headers)
+    attempts.push([headers['x-tick-invocation-id'], headers['x-tick-attempt']])
+    fixture.headers = { 'x-tick-invocation-id': headers['x-tick-invocation-id'] }
+    fixture.delayMs = secondDelay
+    fixture.status = attempts.length === 1 ? 202 : secondStatus
+  } })
+  return { attempts, result, record: delivery(state) }
+}
+
+test('retry reserves the same ID after lease expiry and settles the second result', () => {
+  for (const secondStatus of [202, 503]) {
+    const r = retry({ workerOptions: { maxAttempts: 2 }, secondStatus })
+    assert.deepEqual(r.attempts, [['uptime:slot:65000', '1'], ['uptime:slot:65000', '2']])
+    assert.equal(r.record.status, secondStatus === 202 ? 'acked' : 'exhausted')
+    assert.equal(r.record.attempts, 2)
+    assert.equal(r.record.nextAttemptAtMs, 71500)
+    assert.equal(r.record.inFlightUntilMs, 0)
+  }
+  const uncertain = retry({ secondDelay: 1500 })
+  assert.equal(uncertain.result.response.status, 200)
+  assert.equal(uncertain.record.status, 'pending')
+  assert.equal(uncertain.record.attempts, 2)
+  assert.ok(uncertain.record.inFlightUntilMs > 66500)
+})
+
+test('late ACK, live lease, attempt ceiling, second candidate and slot budget fence retries', () => {
+  for (const options of [{ firstDelay: 1000 }, { firstDelay: 1499 }, { workerOptions: { maxAttempts: 1 } },
+    { workers: [fastWorker({})] }, { workerOptions: { sameHeartbeatRetry: false } }, { nowMs: 68500 },
+    { workers: [fastWorker({ sameHeartbeatRetry: true }), entry('other')] }]) {
+    const r = retry(options)
+    assert.equal(r.attempts.length, 1)
+    assert.notEqual(r.record.status, 'acked')
+  }
+  let writes = 0
+  const lost = retry({ fault(stage, detail) {
+    if (stage === 'insert' && detail.key === deliveryKey('uptime') && ++writes === 2) return { status: 1, commit: true }
+  } })
+  assert.equal(lost.attempts.length, 1)
+  assert.equal(lost.record.attempts, 2)
+  assert.equal(lost.record.status, 'pending')
+})
+
+test('a settled late response can reuse only the spare send after the original lease', () => {
+  const state = registryState(registry([fastWorker({ sameHeartbeatRetry: true })]))
+  let calls = 0
+  const fixture = { headers: { 'x-tick-invocation-id': 'uptime:slot:65000' } }
+  const result = probe(fast.binary, state, 65000, fixture, {
+    realtimeClock() { return { nanoseconds: BigInt(calls ? 66500 : 65000) * 1000000n } },
+    onOutboundRequest() { fixture.status = ++calls === 1 ? 503 : 202 },
+  })
+  assert.equal(result.headers['x-tick-sends'], '2')
+  assert.equal(result.headers['x-tick-redeliveries'], '1')
+  assert.equal(result.headers['x-tick-ack-timeouts'], '1')
+  assert.equal(delivery(state).status, 'acked')
+})
+
+test('another delivery writer winning the second reservation prevents a retry send', () => {
+  const state = registryState(registry([fastWorker({ sameHeartbeatRetry: true })]))
+  let writes = 0
+  const result = probe(fast.binary, state, 65000, { neverHeaders: true }, { fault(stage, detail) {
+    if (stage === 'insert' && detail.key === deliveryKey('uptime') && ++writes === 2) {
+      seed(state, detail.key, { ...delivery(state), status: 'acked', inFlightUntilMs: 0 }, 99n)
+    }
+  } })
+  assert.equal(writes, 2)
+  assert.equal(result.outboundRequests.length, 1)
+  assert.equal(delivery(state).status, 'acked')
+  assert.equal(delivery(state).attempts, 1)
+})

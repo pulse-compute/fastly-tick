@@ -4,10 +4,9 @@
   "version": 1,
   "triggerHost": "trigger.example.com",
   "receiverHost": "tick.example.com",
-  "healthcheckTimeoutMs": 5000,
+  "timingProfile": "standard",
   "kvBudgetMs": 1500,
   "dispatches": 2,
   "ackTimeoutMs": 1000,
-  "overheadMs": 500,
-  "responseReserveMs": 1000
+  "overheadMs": 500
 }

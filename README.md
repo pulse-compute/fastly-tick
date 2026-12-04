@@ -136,11 +136,11 @@ separate from the probe token. Bindings do not provision resources. Never use
 fixture tokens live. Supply account/probe credentials through your secret manager
 or environment; keep tokens out of git and debug output.
 
-The two literal fetch URLs in `src/index.ts` and their `.pulse/config.ts` binding
-use **`uptime.example.com` as a placeholder**. Replace both sites and the binding
+The literal fetch URLs in `src/index.ts` and their `.pulse/config.ts` binding
+use **`uptime.example.com` as a placeholder**. Replace the fetch sites and the binding
 with the real worker origin when configuring an enabled deployment. Keep
 `dispatchEnabled = false` until the strict qualification and deployed smoke pass;
-then update the mirrored status settings and rebuild/review the candidate.
+then select dispatch in the receiver build configuration and review the candidate.
 A registry cannot authorize a new destination or dynamic backend.
 
 Copy `deploy/registry.example.json` to ignored `deploy/registry.local.json` and
@@ -161,8 +161,8 @@ JS
 Upload that file as the KV value at **`fastly-tick-v1/workers`** using Fastly's KV
 console or API. Plain JSON is not a valid Pulse KV wire value. Do not double-wrap
 an existing envelope. IDs must be unique lowercase ASCII letters/digits/`_`/`-`
-(1–32 characters); at most eight workers, intervals 15,000–86,400,000ms in
-15,000ms multiples, ACK budget 1–1,000ms and attempts 1–3. No custom headers.
+(1–32 characters). The registry accepts up to eight workers, periods in whole sweep
+intervals up to 86,400,000ms, ACK budgets of 1–1,000ms and 1–3 attempts. No custom headers.
 All entries currently select the same fixed POST `/__tick/run` destination and
 secret. See [registry](docs/registry.md) for invalid-state and rotation behavior.
 
@@ -210,7 +210,7 @@ never activates it. Review then activate through Fastly. The health-check header
 contains the same dedicated probe token in service configuration; protect that
 configuration and rotate it together with the receiver Secret Store value.
 
-For current setting ownership, timing profile differences and proposed build inputs, see [receiver and worker settings](docs/settings.md).
+For receiver build commands, timing profiles and per-worker retry settings, see [receiver and worker settings](docs/settings.md).
 
 | Timing | Shipped value |
 | --- | --- |
