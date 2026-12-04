@@ -345,7 +345,7 @@ app.get('/__tick/probe', async (ctx) => {
                             headerWaitMs = candidateDelivery.inFlightUntilMs - beforeSend.unixEpochMs
                             ctx.state.set('retryWorker', '' + item.id)
                             ctx.state.set('retryClaim', '' + ctx.encodeJson(candidateDelivery, 'tick.Delivery'))
-                            ctx.state.set('retryStart', '' + clock.unixEpochMs)
+                            ctx.state.set('retryDeadline', '' + (clock.unixEpochMs + requestWorkBudgetMs - 500))
                             ctx.state.set('retryAckMs', '' + item.ackTimeoutMs)
                             ctx.state.set('retryLimit', '' + item.maxAttempts)
                           }
@@ -358,6 +358,7 @@ app.get('/__tick/probe', async (ctx) => {
                             },
                             body: '{"worker":"' + item.id + '","scheduledForMs":' + scheduledForMs + '}',
                           })
+                          ctx.state.set('retryWorker', '')
                           ctx.state.set('tickPhase', 'delivery')
                           sends++
                           const lateness = beforeSend.unixEpochMs - scheduledForMs
@@ -752,8 +753,8 @@ app.error(async (error, ctx, next) => {
       const expected = ctx.state.get('retryClaim') || ''
       const claim = ctx.decodeJson<Delivery>(expected, 'tick.Delivery')
       const ackMs = +(ctx.state.get('retryAckMs') || '0')
-      const started = +(ctx.state.get('retryStart') || '0')
-      const deadline = started + 4000 - 500
+      const deadline = +(ctx.state.get('retryDeadline') || '0')
+      const resolutionMs = /* @build resolutionMs */ 15000
       const slotEnd = claim.scheduledForMs + claim.everyMs
       const now = await ctx.time.now()
       if (now.status === 'ok' && now.unixEpochMs >= claim.inFlightUntilMs &&
@@ -770,9 +771,10 @@ app.error(async (error, ctx, next) => {
           }
           const reserve = await ctx.time.now()
           if (valid && reserve.status === 'ok' && reserve.unixEpochMs >= now.unixEpochMs &&
+              reserve.unixEpochMs + resolutionMs <= 253402300799999 &&
               reserve.unixEpochMs + ackMs < deadline && reserve.unixEpochMs + ackMs < slotEnd) {
             const nextClaim = { version: 1, runId: claim.runId, scheduledForMs: claim.scheduledForMs, everyMs: claim.everyMs,
-              status: 'pending', attempts: 2, nextAttemptAtMs: reserve.unixEpochMs + /* @build resolutionMs */ 15000,
+              status: 'pending', attempts: 2, nextAttemptAtMs: reserve.unixEpochMs + resolutionMs,
               inFlightUntilMs: reserve.unixEpochMs + ackMs + 500, droppedScheduledForMs: claim.droppedScheduledForMs }
             const saved = await deliveries.compareAndSwap(key, found.generation, nextClaim)
             const sendAt = await ctx.time.now()
@@ -794,14 +796,17 @@ app.error(async (error, ctx, next) => {
                 const finalTime = await ctx.time.now()
                 if (current.status === 'found' && ctx.encodeJson(current.value, 'tick.Delivery') === ctx.encodeJson(nextClaim, 'tick.Delivery') &&
                     finalTime.status === 'ok' && finalTime.unixEpochMs >= seen.unixEpochMs && finalTime.unixEpochMs < deadline) {
-                  const final = await deliveries.compareAndSwap(key, current.generation, {
+                  await deliveries.compareAndSwap(key, current.generation, {
                     version: 1, runId: claim.runId, scheduledForMs: claim.scheduledForMs, everyMs: claim.everyMs,
                     status: outcome, attempts: 2, nextAttemptAtMs: nextClaim.nextAttemptAtMs,
                     inFlightUntilMs: 0, droppedScheduledForMs: claim.droppedScheduledForMs })
-                  if (final.status === 'stored') return ctx.text('healthy', { headers: {
-                    'cache-control': 'no-store', 'x-tick-admission': 'admitted',
-                    'x-tick-dispatch': accepted ? 'acked' : late ? 'late-ack' : 'unacknowledged', 'x-tick-redeliveries': '1' } })
                 }
+                // Match normal dispatch reporting. The worker reply and durable settlement are separate observations.
+                return ctx.text('healthy', { headers: {
+                  'cache-control': 'no-store', 'x-tick-admission': 'admitted',
+                  'x-tick-dispatch': accepted ? 'acked' : late ? 'late-ack' : 'unacknowledged',
+                  'x-tick-redeliveries': '1',
+                } })
               }
             }
           }
