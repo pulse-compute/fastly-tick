@@ -50,6 +50,7 @@ test('status rejects invalid auth and worker selectors before KV; accepts no cal
   assert.deepEqual(duplicate.calls, [])
   const { value } = snapshot(authority(), { headers: { 'x-tick-probe-token': token, 'fastly-pop': 'DEN' } })
   assert.equal(value.receiverPop, 'unavailable')
+  assert.equal(value.logging, 'stdio')
   assert.equal(value.liveGate, 'deferred')
 })
 
@@ -108,14 +109,17 @@ test('slow authentication stops before all KV and is measured in response work',
   assert.equal(outcome(result).responseElapsedMs, 1500)
 })
 
-test('failed log endpoint or write never changes probe health or admission', () => {
-  for (const options of [{ logEndpointFailure: true }, { logEndpointFailure: false, logWriteFailure: true }]) {
-    const result = execute({ ...options })
-    assert.equal(result.response.body, 'healthy')
-    assert.equal(result.headers['x-tick-admission'], 'admitted')
-    assert.equal(result.headers['x-tick-acks'], '0')
-    assert.deepEqual(result.logs, [])
-  }
+test('stdout works without a named endpoint and failed writes preserve admission', () => {
+  const available = execute({ logEndpointFailure: true })
+  assert.deepEqual(events(available).map(event => event.event), ['fastly_tick.probe', 'fastly_tick.outcome'])
+  const failed = execute({ logWriteFailure: true })
+  assert.equal(failed.response.body, 'healthy')
+  assert.equal(failed.headers['x-tick-admission'], 'admitted')
+  assert.equal(failed.headers['x-tick-acks'], '0')
+  assert.deepEqual(failed.logs, [])
+})
+
+test('admitted and duplicate probes retain independent summary counts', () => {
   const state = authority()
   const admitted = execute({ state, logEndpointFailure: false })
   const duplicate = execute({ state, logEndpointFailure: false })

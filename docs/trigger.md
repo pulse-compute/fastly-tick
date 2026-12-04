@@ -108,23 +108,15 @@ header or a warming client's location as executing-PoP evidence.
 FT-06 adds a closed outcome event, HTTP observations, a protected read-only
 status view, and bounded aggregate summaries; see [operations](operations.md).
 
-**Pulse beta.8 still cannot deliver these Native logs through the required
-stdio path.** Its generated `host_log` calls
-`fastly_log.endpoint_get("stdout")`; Viceroy rejects that reserved endpoint with
-InvalidArgument. Pulse then disables logging for that request. No error reaches
-the application. `--log-stdout` does not change the endpoint lookup rule.
-Fastly also reserves `stdout` and `stderr` for debugging stdio rather than named
-logging endpoints. [Pulse #309](https://github.com/pulse-compute/pulse/issues/309)
-tracks the remaining routing fix. No provider code is patched in this repository.
-This strict diagnostic remains outside the normal gate:
+Pulse rc.1 writes Native events to stdout. Run the strict HTTP check with a
+local Viceroy binary. Verify hosted log-tail separately on the deployed receiver.
 
 ```sh
 PULSE_VICEROY_BIN=/absolute/path/to/viceroy npm run test:native-logs
 ```
 
 `npm run test:native` verifies HTTP behavior only and passes independently.
-Do not report telemetry as working until the diagnostic above passes on a corrected
-Pulse version and the deployed receiver is checked separately.
+The hosted procedure also checks delivery from the active service version.
 
 After a provider fix establishes real stdout delivery, collect a short receiver
 `fastly log-tail --service-id "$RECEIVER_SERVICE_ID" --stream stdout --timestamps`

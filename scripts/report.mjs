@@ -18,8 +18,11 @@ assert.equal(build.providerTarget.wasm.sha256, sha256)
 assert.equal(build.providerTarget.wasm.bytes, wasm.length)
 const imports = WebAssembly.Module.imports(new WebAssembly.Module(wasm))
 assert.ok(imports.length > 0)
-assert.ok(imports.every(({ module, name }) => module.startsWith('fastly_') ||
-  (module === 'wasi_snapshot_preview1' && name === 'clock_time_get')), 'Only Fastly host imports and the explicit wall clock are allowed')
+const wasi = 'wasi_snapshot_preview1'
+assert.deepEqual(imports.filter(entry => entry.module === wasi).map(entry => entry.name).sort(),
+  ['clock_time_get', 'fd_write'], 'Receiver requires the wall clock and stdio')
+assert.ok(imports.every(entry => entry.module.startsWith('fastly_') || entry.module === wasi),
+  'Unexpected host module in the receiver')
 
 const json = execFileSync(process.execPath, [cli, 'report', '--json'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
 const report = JSON.parse(json)

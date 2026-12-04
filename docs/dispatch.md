@@ -1,11 +1,10 @@
 # FT-03 — fixed worker dispatch and exact ACK
 
-The static transport and worker fixture use Pulse beta.8. **Dispatch remains
+The static transport and worker fixture use Pulse rc.1. **Dispatch remains
 disabled by default pending deployed qualification.** Native timeout, recoverable
 transport failure, missing-header and structured-log contracts are checked in the
 normal injected-ABI gate. Viceroy KV/CAS discrepancies remain nonblocking; live
-cadence and deployed smoke remain deferred. Native stdio logging delivery is
-tracked separately in [Pulse #309](https://github.com/pulse-compute/pulse/issues/309).
+cadence and deployed smoke remain deferred. Run `npm run test:native-logs` to check receiver stdout over HTTP.
 
 ## Fixed descriptor
 
@@ -70,10 +69,10 @@ This fixture does not start work after returning or pretend a background promise
 survives Compute request termination. Real workers must take responsibility for
 their actual work before ACKing.
 
-## Beta.8 capability checks
+## Provider capability checks
 
 The normal Wasm gate now checks the fixes originally tracked in Pulse #250,
-#251, #246/#252 and #254 using the installed beta.8 packages:
+#251, #246/#252 and #254 using the pinned provider:
 
 | Contract | Checked behavior |
 | --- | --- |
@@ -88,7 +87,7 @@ counters; consumers must retain unknown values rather than invent zeros.
 
 The work budget remains 4,000ms within a 5,000ms health check, leaving a 1,000ms
 response reserve. Before send, the app reserves the ACK budget and 500ms for
-local overhead. Fetches are bounded by beta.8, but the provider's fixed KV wait
+local overhead. Fetches are bounded by the provider, but the provider's fixed KV wait
 still prevents a universal response-budget guarantee. No Pulse source, installed
 package or generated Wasm is patched. The shipping receiver stays disabled while
 an isolated enabled variant exercises the contracts.
@@ -114,7 +113,7 @@ Logging stdio qualification remains separate from post-KV event-shape checks.
 
 The opt-in gate tests the integrated Pulse candidate for #246/#252 (missing
 headers), #251 (transport recovery), #250 (fetch deadlines), and #254 (safe
-structured logging). The default suite uses the published beta.8 pins; this
+structured logging). The default suite uses the published rc.1 pins; this
 additional command checks explicit local package tarballs against real HTTP.
 
 ```sh

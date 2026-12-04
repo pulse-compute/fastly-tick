@@ -1,7 +1,6 @@
 # FT-02 — conditional sweep admission
 
-The receiver implements admission using Pulse `1.0.0-beta.8` Native KV. It does
-not read a worker registry or dispatch work yet. **Owner disposition, 2026-10-09:
+The initial admission implementation used Pulse `1.0.0-beta.8` Native KV. **Owner disposition, 2026-10-09:
 known Viceroy KV/CAS failures are documented and nonblocking. Live KV smoke
 testing is deferred; FT-02 completion and subsequent implementation may proceed.**
 This does not claim deployed arbitration is qualified. Logging and live heartbeat
@@ -69,7 +68,7 @@ outcome includes `x-tick-next-sweep-at-ms`, identifying the committed timestamp.
 Skips include `not-due`, `pop-unavailable`, `clock-unavailable`, `read-failed`,
 `invalid-state`, `conflict`, `not-stored`, `unknown`, `budget-exhausted`,
 `claimed-too-late`, and `invalid-settings`. No storage generation or token is
-returned. These headers support inspection while Native logging is deferred;
+returned. These headers support inspection independently of stdout delivery;
 a caller-supplied probe kind remains descriptive only.
 
 ## Provider timing limitation

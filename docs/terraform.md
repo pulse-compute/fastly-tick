@@ -15,7 +15,7 @@ choose one owner for each service to avoid version drift.
 Both services start as **inactive drafts**. Receiver package upload is optional
 for bootstrap. Domain association does not configure DNS or provision TLS
 certificates. The existing external worker is not created by this setup.
-Dispatch remains compiled off, and logging/live cadence validation remain deferred.
+Dispatch remains compiled off, and hosted log-tail and cadence validation remain open.
 
 Use Terraform **1.9 or newer, below 2.0**. CI pins 1.13.5. The Fastly provider is
 pinned to **9.8.0**, with its signed dependency lock committed. Run commands below
@@ -121,7 +121,7 @@ If configuring a real worker origin, reconcile `worker_host` with both literal
 fetch URLs in `src/index.ts` and the backend mapping in `.pulse/config.ts` before
 building. Terraform does not rewrite compiled URLs. The current worker path is
 `/__tick/run`. Keep `dispatchEnabled = false` pending deployed qualification
-described in the README; beta.8's provider fixes are covered by local ABI tests.
+described in the README; provider behavior is covered by local ABI tests.
 
 Build and package the reviewed receiver:
 
