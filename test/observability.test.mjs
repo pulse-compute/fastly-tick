@@ -219,3 +219,22 @@ test('stream collection bounds bytes/lines/events and drops unrelated secret-bea
   assert.equal(bytes.events.length, 0)
   assert.equal(bytes.coverage.limitReached, true)
 })
+
+test('a stale delivery reservation identifies each affected worker even when the sweep wins', () => {
+  const state = registryState(registry([entry('first'), entry('second')]))
+  const stale = record('first', { scheduledForMs: 0, runId: 'first:slot:0' })
+  seed(state, deliveryKey('first'), stale)
+  const old = state.get(store, deliveryKey('first'))
+  seed(state, deliveryKey('first'), record('first'), 99n)
+  let firstReads = 0
+  const result = send(state, { fault(stage, detail) {
+    if (stage === 'lookup' && detail.key === deliveryKey('first') && ++firstReads === 1) return { observation: old }
+    if (stage === 'insert' && detail.key === deliveryKey('second')) return { status: 1, commit: false }
+  } })
+  const lines = result.logs.map(log => log.message.trim()).filter(line => line.includes('fastly_tick.selection'))
+  assert.equal(lines.length, 2)
+  assert.match(lines[0], /atMs=60000 workerIndex=0 enabled=true deliveryRead=found observedSlotMs=0 inFlightUntilMs=0 targetSlotMs=60000 reservation=conflict$/)
+  assert.match(lines[1], /workerIndex=1 enabled=true deliveryRead=not-found observedSlotMs=-1 inFlightUntilMs=-1 targetSlotMs=60000 reservation=(failed|unknown|not-stored)$/)
+  assert.equal(result.headers['x-tick-admission'], 'admitted')
+  assert.equal(result.outboundRequests.length, 0)
+})

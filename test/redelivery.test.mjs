@@ -320,3 +320,30 @@ test('out-of-range persisted retry deadlines fail closed', () => {
     assert.deepEqual(delivery(state), value)
   }
 })
+
+test('receiver termination on either side of ACK settlement preserves the worker receipt and admits the next slot', () => {
+  for (const afterCommit of [false, true]) {
+    const state = registryState(), workerState = authority()
+    const receive = (request, fixture) => {
+      const accepted = worker({ state: workerState, request: { method: 'POST', path: '/__tick/run', headers: request.headers, body: request.body } })
+      assert.equal(accepted.response.status, 202)
+      fixture.status = 202
+      fixture.headers = Object.fromEntries(accepted.response.headers)
+    }
+    let settling = false
+    assert.throws(() => heartbeat(state, 60000, { receive, fault(stage, detail) {
+      if (stage === 'insert') settling = detail.key === deliveryKey('uptime') && JSON.parse(detail.wire).value.status === 'acked'
+      if (settling && stage === (afterCommit ? 'insert_wait' : 'insert')) throw Error('interrupted settlement')
+    } }), /interrupted settlement/)
+    const original = workerState.get('worker_state', 'fastly-tick-fixture/' + id)
+    assert.ok(original)
+    assert.equal(delivery(state).status, afterCommit ? 'acked' : 'pending')
+    const resumed = heartbeat(state, 75000, { receive })
+    assert.equal(resumed.captured.length, afterCommit ? 0 : 1)
+    assert.equal(delivery(state).status, 'acked')
+    assert.equal(workerState.get('worker_state', 'fastly-tick-fixture/' + id), original)
+    assert.equal(heartbeat(state, 120000, { receive }).captured.length, 1)
+    assert.equal(delivery(state).runId, 'uptime:slot:120000')
+    assert.equal(workerState.stores.get('worker_state').size, 2)
+  }
+})

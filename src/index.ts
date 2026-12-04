@@ -245,6 +245,8 @@ app.get('/__tick/probe', async (ctx) => {
               const runId = item.id + ':slot:' + scheduledForMs
               const deliveryKey = 'fastly-tick-v1/delivery/' + item.id
               const deliveryRead = await deliveries.getVersioned(deliveryKey)
+              let observedSlotMs = -1
+              let observedLeaseMs = -1
               let eligible = deliveryRead.status === 'not-found'
               let ready = false
               let retry = false
@@ -257,6 +259,8 @@ app.get('/__tick/probe', async (ctx) => {
                 ctx.state.set('tickPhase', 'delivery')
                 ctx.encodeJson(deliveryRead.value, 'tick.Delivery')
                 const old = deliveryRead.value
+                observedSlotMs = old.scheduledForMs
+                observedLeaseMs = old.inFlightUntilMs
                 if (old.version !== 1 || old.everyMs < 5000 || old.everyMs > 86400000 || old.everyMs % 5000 !== 0 ||
                     old.scheduledForMs < 0 || old.scheduledForMs > 253402300799999 || old.scheduledForMs % old.everyMs !== 0 ||
                     old.runId !== item.id + ':slot:' + old.scheduledForMs ||
@@ -315,6 +319,11 @@ app.get('/__tick/probe', async (ctx) => {
                     const result = await deliveries.compareAndSwap(deliveryKey, deliveryRead.generation, candidateDelivery)
                     claimed = result.status
                   }
+                  if (claimed !== 'stored' && claimed !== 'prepared') {
+                    ctx.log.info('fastly_tick.selection atMs=' + clock.unixEpochMs + ' workerIndex=' + first +
+                      ' enabled=true deliveryRead=' + deliveryRead.status + ' observedSlotMs=' + observedSlotMs +
+                      ' inFlightUntilMs=' + observedLeaseMs + ' targetSlotMs=' + scheduledForMs + ' reservation=' + claimed)
+                  }
                   if (claimed === 'stored' || claimed === 'prepared') {
                     selected++
                     if (dropping && claimed === 'stored') dropped++
@@ -345,6 +354,8 @@ app.get('/__tick/probe', async (ctx) => {
                             headerWaitMs = candidateDelivery.inFlightUntilMs - beforeSend.unixEpochMs
                             ctx.state.set('retryWorker', '' + item.id)
                             ctx.state.set('retryClaim', '' + ctx.encodeJson(candidateDelivery, 'tick.Delivery'))
+                            ctx.state.set('retryIndex', '' + first)
+                            ctx.state.set('retryProbeAt', '' + clock.unixEpochMs)
                             ctx.state.set('retryDeadline', '' + (clock.unixEpochMs + requestWorkBudgetMs - 500))
                             ctx.state.set('retryAckMs', '' + item.ackTimeoutMs)
                             ctx.state.set('retryLimit', '' + item.maxAttempts)
@@ -430,6 +441,8 @@ app.get('/__tick/probe', async (ctx) => {
               const runId = item.id + ':slot:' + scheduledForMs
               const deliveryKey = 'fastly-tick-v1/delivery/' + item.id
               const deliveryRead = await deliveries.getVersioned(deliveryKey)
+              let observedSlotMs = -1
+              let observedLeaseMs = -1
               let eligible = deliveryRead.status === 'not-found'
               let ready = false
               let retry = false
@@ -442,6 +455,8 @@ app.get('/__tick/probe', async (ctx) => {
                 ctx.state.set('tickPhase', 'delivery')
                 ctx.encodeJson(deliveryRead.value, 'tick.Delivery')
                 const old = deliveryRead.value
+                observedSlotMs = old.scheduledForMs
+                observedLeaseMs = old.inFlightUntilMs
                 if (old.version !== 1 || old.everyMs < 5000 || old.everyMs > 86400000 || old.everyMs % 5000 !== 0 ||
                     old.scheduledForMs < 0 || old.scheduledForMs > 253402300799999 || old.scheduledForMs % old.everyMs !== 0 ||
                     old.runId !== item.id + ':slot:' + old.scheduledForMs ||
@@ -502,6 +517,11 @@ app.get('/__tick/probe', async (ctx) => {
                   } else if (deliveryRead.status === 'found') {
                     const result = await deliveries.compareAndSwap(deliveryKey, deliveryRead.generation, candidateDelivery)
                     claimed = result.status
+                  }
+                  if (claimed !== 'stored' && claimed !== 'prepared') {
+                    ctx.log.info('fastly_tick.selection atMs=' + clock.unixEpochMs + ' workerIndex=' + second +
+                      ' enabled=true deliveryRead=' + deliveryRead.status + ' observedSlotMs=' + observedSlotMs +
+                      ' inFlightUntilMs=' + observedLeaseMs + ' targetSlotMs=' + scheduledForMs + ' reservation=' + claimed)
                   }
                   if (claimed === 'stored' || claimed === 'prepared') {
                     selected++
@@ -777,6 +797,11 @@ app.error(async (error, ctx, next) => {
               status: 'pending', attempts: 2, nextAttemptAtMs: reserve.unixEpochMs + resolutionMs,
               inFlightUntilMs: reserve.unixEpochMs + ackMs + 500, droppedScheduledForMs: claim.droppedScheduledForMs }
             const saved = await deliveries.compareAndSwap(key, found.generation, nextClaim)
+            if (saved.status !== 'stored') {
+              ctx.log.info('fastly_tick.selection atMs=' + (ctx.state.get('retryProbeAt') || '') + ' workerIndex=' + (ctx.state.get('retryIndex') || '') +
+                ' enabled=true deliveryRead=found observedSlotMs=' + claim.scheduledForMs +
+                ' inFlightUntilMs=' + claim.inFlightUntilMs + ' targetSlotMs=' + claim.scheduledForMs + ' reservation=' + saved.status)
+            }
             const sendAt = await ctx.time.now()
             if (saved.status === 'stored' && sendAt.status === 'ok' && sendAt.unixEpochMs >= reserve.unixEpochMs &&
                 sendAt.unixEpochMs + ackMs <= nextClaim.inFlightUntilMs &&
