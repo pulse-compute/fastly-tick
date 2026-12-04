@@ -50,7 +50,7 @@ try {
   env.PULSE_VICEROY_BIN = resolve(env.PULSE_VICEROY_BIN)
   report.viceroy = { sha256: sha(readFileSync(env.PULSE_VICEROY_BIN)),
     version: execFileSync(env.PULSE_VICEROY_BIN, ['--version'], { encoding: 'utf8' }).trim() }
-  for (const source of ['src', 'test', 'scripts', '.pulse/config.ts', 'fixtures/worker/src',
+  for (const source of ['src', 'test', 'scripts', 'worker', '.pulse/config.ts', 'fixtures/worker/src',
     'fixtures/worker/.pulse/config.ts', 'fixtures/worker/package.json', 'package.json', 'package-lock.json', 'tsconfig.json']) {
     const input = join(root, source)
     const names = lstatSync(input).isDirectory() ? files(input).map(path => `${source}/${path}`) : [source]

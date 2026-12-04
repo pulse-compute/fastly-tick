@@ -62,6 +62,10 @@ commands and their known failures remain in [admission](docs/admission.md) and
 `fastly compute serve --file dist/bin/main.wasm` uses the root local fixture
 manifest and public fixture token; never deploy that manifest or credential.
 
+## Connect a worker
+
+Import `readTickSlot` from `@pulse-compute/fastly-tick/worker` in the worker’s route. It authenticates the request and validates the slot. The application owns durable acceptance and sends the matching ACK after persistence. [Worker integration and example](docs/worker.md)
+
 ## npm package and manual publication
 
 **`@pulse-compute/fastly-tick`** packages the receiver source/configuration, focused
@@ -88,7 +92,7 @@ an administrator setting, separate from the workflow file.
 
 To publish, merge the version/name/lock changes first, then run **Publish npm
 application kit** from Actions on **main**. Enter the exact committed version
-(currently `0.1.0`), choose `latest`, `beta` or `next`, and select npm access.
+(as recorded in `package.json`), choose `latest`, `beta` or `next`, and select npm access.
 Access defaults to **restricted**; selecting **public** exposes the kit contents
 regardless of repository visibility. Private scoped packages require an npm plan
 that supports them. Bump versions in a reviewed PR; the workflow never invents

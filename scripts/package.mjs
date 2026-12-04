@@ -40,11 +40,12 @@ if (mode === 'check') {
   mkdirSync('dist', { recursive: true })
   if (!hadShrinkwrap) writeFileSync('npm-shrinkwrap.json', lockBytes)
   try {
-    const [packed] = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', 'dist'], { encoding: 'utf8' }))
+    const [packed] = JSON.parse(execFileSync('npm', ['pack', '--json', '--pack-destination', 'dist'], { encoding: 'utf8' }))
     assert.equal(packed.name, pkg.name)
     assert.equal(packed.version, pkg.version)
     const files = new Set(packed.files.map(file => file.path))
     for (const path of ['package.json', 'npm-shrinkwrap.json', 'README.md', '.pulse/config.ts', 'src/index.ts', 'src/schemas.ts',
+      'worker/index.ts', 'dist/worker/index.js', 'docs/worker.md',
       'tsconfig.json', 'fastly.toml', 'scripts/report.mjs', 'test/pulse.harness.ts',
       'fixtures/worker/package.json', 'fixtures/worker/.pulse/config.ts', 'fixtures/worker/src/index.ts',
       'deploy/trigger.example.json', 'deploy/registry.example.json', 'docs/terraform.md',
@@ -59,7 +60,7 @@ if (mode === 'check') {
       assert.ok(!/(^|\/)\.terraform(\/|$)|\.tfstate(?:\..*)?$|\.tfvars(?:\.json)?$|\.tfplan$|(^|\/)crash[^/]*\.log$/.test(path), `Unexpected Terraform state/configuration: ${path}`)
       assert.ok(!path.startsWith('fixtures/worker/dist/'), 'Worker test builds are not published')
       assert.ok(!path.startsWith('.pulse/') || path === '.pulse/config.ts', 'Pulse caches/reports are not published')
-      assert.ok(!path.startsWith('dist/') || ['dist/bin/main.wasm', 'dist/bin/main.wasm.sha256',
+      assert.ok(!path.startsWith('dist/') || ['dist/worker/index.js', 'dist/bin/main.wasm', 'dist/bin/main.wasm.sha256',
         'dist/fastly.toml', 'dist/pulse-build.json', 'dist/report.json', 'dist/report.html'].includes(path), `Unexpected build product: ${path}`)
     }
     const archive = join('dist', packed.filename)
@@ -68,6 +69,7 @@ if (mode === 'check') {
     assert.deepEqual(unpack('npm-shrinkwrap.json'), lockBytes)
     const report = JSON.parse(unpack('dist/report.json'))
     assert.ok(report.artifacts.some(artifact => artifact.stage === 'final' && artifact.sha256 === digest && artifact.bytes === wasm.length))
+    execFileSync(process.execPath, ['test/installed-worker.mjs', archive], { stdio: 'inherit' })
     console.log(JSON.stringify({ archive, files: files.size, bytes: packed.size, wasmSha256: digest }, null, 2))
   } finally {
     if (!hadShrinkwrap) rmSync('npm-shrinkwrap.json', { force: true })
