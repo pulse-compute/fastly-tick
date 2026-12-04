@@ -166,7 +166,7 @@ app.get('/__tick/probe', async (ctx) => {
   }
 
   // Small authenticated HTTP observations make admission inspectable even while
-  // Native log delivery is deferred. No generation, token, or raw KV payload is exposed.
+  // No generation, token, or raw KV payload is exposed.
   if (admission === 'admitted') {
     // Keep the fixed descriptor disabled until deployed dispatch qualification.
     const requestWorkBudgetMs = 4000
@@ -756,7 +756,7 @@ app.get('/__tick/status', async (ctx) => {
   return ctx.json({
     schema: 'fastly-tick.status.v1', timingProfile: /* @build timingProfile */ "standard", observedAtMs: clock.unixEpochMs, scope: 'current-persisted-records',
     dispatch: dispatchEnabled ? 'enabled' : 'disabled', popMode: 'all', receiverPop: 'unavailable',
-    logging: 'deferred', liveGate: 'deferred', resolutionMs, kvBudgetMs: 1500, requestWorkBudgetMs: 4000,
+    logging: 'stdio', liveGate: 'deferred', resolutionMs, kvBudgetMs: 1500, requestWorkBudgetMs: 4000,
     responseReserveMs, healthcheckTimeoutMs, ackTimeoutCapMs: 1000, maxSends: 2,
     sweepRead, nextSweepAtMs, workerId, deliveryRead, deliveryStatus, scheduledForMs,
     attempts, nextAttemptAtMs, inFlightUntilMs, droppedScheduledForMs,

@@ -5,7 +5,7 @@ import { enabledReceiver, receiver, worker, workerToken, runId } from './dispatc
 import { delivery, deliveryKey } from './registry-fixture.mjs'
 import { fromHeaders, parseEvent } from '../scripts/observe.mjs'
 
-// Integrated-provider acceptance, also run by the default beta.8 Wasm gate.
+// Integrated-provider acceptance, also run by the default Wasm gate.
 // Installed-package/Viceroy qualification remains a separate opt-in command.
 const enabled = enabledReceiver()
 const cases = []

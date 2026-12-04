@@ -28,7 +28,7 @@ export function execute({ state = authority(), nowMs = 100000, headers, path = '
   const calls = []
   const result = executeFastlyNativePlatformCapabilities(binary, {
     clockUnixSeconds: nowMs / 1000,
-    logEndpointFailure: true, // Admission never depends on the deferred log sink.
+    logEndpointFailure: true, // Native stdout is independent of named endpoints.
     ...options,
     request: { path, headers: headers ?? { 'x-tick-probe-token': token } },
     secretStores: { tick_secrets: secrets },

@@ -12,7 +12,7 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const require = createRequire(import.meta.url)
 const defaults = { ...timingSettings(), dispatchEnabled: false }
 
-// beta.8 lowers route-local literals. Specialize only marked build settings in a fresh tree.
+// Pulse lowers route-local literals. Specialize only marked build settings in a fresh tree.
 export function buildReceiver(output, config) {
   assert.ok(config && typeof config === 'object' && !Array.isArray(config), 'Expected a build configuration object')
   assert.ok(Object.keys(config).every(key => ['timingProfile', 'dispatchEnabled'].includes(key)), 'Unknown build setting')

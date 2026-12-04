@@ -4,20 +4,15 @@ A small Pulse → Fastly Native Wasm receiver that turns distributed health chec
 into best-effort worker invocations. This private, independent repository imports
 no `pulse-compute/tick` source. The [v0.1 specification](docs/spec.md) defines scope.
 
-**Dispatch is compiled off** pending deployed qualification. Pulse beta.8 fixes
-the Native timeout, transport recovery, missing-header and structured-log issues;
-the normal Wasm gate now checks those contracts in an isolated enabled build.
-The shipped receiver prepares delivery records but sends nothing. Live cadence,
-trusted PoP filtering and live KV / service-to-service smoke remain deferred;
-documented Viceroy failures do not block implementation. Native stdio delivery
-for `ctx.log` / Fastly log-tail still requires
-[Pulse #309](https://github.com/pulse-compute/pulse/issues/309). This is a build
-candidate, not a deployed scheduler claim.
+**Dispatch is compiled off** in the default receiver. It prepares delivery records.
+Enabled test builds exercise worker dispatch, recovery and structured stdout. Hosted
+qualification covers live trigger cadence, KV contention, service-to-service ACKs
+and receiver log-tail before deployment with dispatch enabled.
 
 ## Build, test and retrieve a candidate
 
 Use **Node 24.19.0** (CI version; Pulse also supports Node 22.14+ on 22.x).
-Pulse, CLI and Fastly provider are pinned to **1.0.0-beta.8** in the npm lockfile.
+Pulse, CLI and Fastly provider are pinned to **1.0.0-rc.1** in the npm lockfile.
 No Fastly account, CLI or Viceroy is needed for the normal verification gate.
 
 ```sh
@@ -28,7 +23,7 @@ npm run verify
 `verify` runs `check` (package/lock metadata, types, trigger configuration/behavior and canonical app
 fixtures) before `verify:native` (receiver/worker builds, injected Fastly ABI
 fixtures and reports). The dispatch, registry, retry and operations suites share
-one freshly built enabled receiver, including combined beta.8 acceptance;
+one freshly built enabled receiver, including combined provider acceptance;
 admission additionally builds its distinct
 fail-closed PoP variant. Standalone `test:dispatch`, `test:registry`,
 `test:redelivery` and `test:observability` commands still build their own variant.
@@ -249,8 +244,7 @@ sending. Probe headers expose per-request admission/send/ACK/budget observations
 
 The receiver already uses `ctx.log.info` for `fastly_tick.probe` arrivals and
 `fastly_tick.outcome` summaries, plus a closed `ctx.log.warn` event for recoverable
-dispatch errors. After the Native stdio fix in Pulse #309 is available and the
-receiver is rebuilt, watch the deployed service with:
+dispatch errors. After deploying the reviewed receiver, watch its stdout stream.
 
 ```sh
 fastly log-tail --service-id "$RECEIVER_SERVICE_ID" --stream stdout --timestamps
@@ -267,7 +261,7 @@ qualified, `/__tick/status` provides read-only state; missing logs mean unknown.
 | Healthy but no sends | Shipped dispatch gate; then admission, registry, due slot, credential and remaining budget |
 | Read failure / invalid state | KV binding, conditional envelope and schema; do not overwrite state as a guessed repair |
 | Empty 200, late ACK or hanging failure | Check deployed package/version, exact ACK contract and strict HTTP qualification; slow KV still has a separate budget gap |
-| Missing or rejected logs | Native stdio delivery still needs Pulse #309; beta.8 fixes post-KV shape corruption. Use HTTP status/headers until tailing is qualified |
+| Missing or rejected logs | Check receiver stdout with the strict Viceroy log test, then verify hosted log-tail. HTTP status and response headers expose the same probe counters |
 
 Scheduling is **best effort**, approximate and without catch-up. Only the latest
 UTC slot is considered; missed slots are dropped. Lost ACKs may redeliver the

@@ -1,9 +1,8 @@
 # FT-06 — minimal operational visibility
 
 The application exposes bounded HTTP observations and a protected current-state
-view. Pulse beta.8's structured-log shape is checked against actual guest writes,
-including registry reads, ACK metrics and secret exclusion. Native stdio delivery
-still requires [Pulse #309](https://github.com/pulse-compute/pulse/issues/309).
+view. The injected host checks structured events after registry reads, including ACK
+metrics and secret exclusion. The strict Viceroy HTTP test checks real stdout.
 FT-06's deployed acceptance gates remain open, and dispatch stays compiled off
 pending live qualification.
 
@@ -75,15 +74,13 @@ Beta.8 repairs [Pulse #254](https://github.com/pulse-compute/pulse/issues/254):
 registry key `id` no longer corrupts unrelated structured metric keys. Tests
 inspect actual guest log writes before the injected host's separate trace
 redaction; a permissive injected sink is not proof of platform delivery.
-The provider still opens reserved `stdout` with the named logging-endpoint ABI,
-which Viceroy rejects and Fastly's endpoint contract forbids. Real stdio routing
-is tracked in Pulse #309. HTTP observations remain available while this is fixed.
+Pulse rc.1 implements the [stdio fix](https://github.com/pulse-compute/pulse/issues/309)
+with WASI `fd_write` on descriptor 1. Run `npm run test:native-logs` with
+`PULSE_VICEROY_BIN` set to check stdout from an authenticated Native HTTP probe.
 
 ## Production log-tail and report
 
-Use this procedure **after** the Pulse #309 stdio fix is available, the dependency
-pins are updated and the reviewed receiver is rebuilt/deployed. It is an operator
-test, not a claim that the current beta.8 logger already reaches log-tail.
+Deploy the reviewed receiver before checking the hosted stream.
 [Fastly log-tail](https://www.fastly.com/documentation/reference/cli/log-tail/)
 streams Compute stdout/stderr; Terraform does not create a named `stdout` endpoint.
 
@@ -138,7 +135,7 @@ confidence or precision SLA. `local` is labeled synthetic; `deployed` never
 certifies the live gate. Missing logs, multiple sites, crashes, clock skew, and
 caller-supplied kind limit all conclusions. No per-site or complete service
 counters can be inferred. The exported `fromHeaders` helper normalizes the same
-closed response metadata for existing operator tooling while logging is deferred;
+closed response metadata for existing operator tooling;
 it does not manufacture arrival history or poll the receiver.
 
 ## Integrated proof and remaining gates
@@ -156,7 +153,7 @@ The combined-wait fixture injects 50ms per KV operation plus two 999ms ACK waits
 It observes 2,548ms of probe work, leaving the configured 1,000ms reserve under
 the 5,000ms upstream timeout. Authentication now enters elapsed fences: a slow
 probe secret lookup stops before any KV. Late work stops another candidate.
-These fences cannot interrupt fixed KV waits. Beta.8's injected-ABI acceptance
+These fences cannot interrupt fixed KV waits. The injected-ABI acceptance
 checks healthy fetch timeout/transport recovery and header deadlines; a universal
 response deadline and deployed recovery remain unproven. Strict HTTP
 qualification retains its assertions and remains separate from the normal gate.
@@ -165,13 +162,13 @@ qualification retains its assertions and remains separate from the normal gate.
 | --- | --- |
 | Genuine Native build/report and focused state transitions | Locally verified; report identifies actual artifact/configuration |
 | Protected status and bounded observations | Verified through emitted Wasm; Native HTTP checked separately |
-| Usable post-KV structured log shape | Verified through actual guest writes with beta.8 |
-| Native stdio delivery / production log-tail | Pending Pulse #309, then deployed verification |
+| Usable post-KV structured log shape | Verified through actual guest writes |
+| Native stdio delivery / production log-tail | Viceroy stdout verified with rc.1. Hosted log-tail pending |
 | Trusted receiver PoP / filtering | Deferred; all-PoP mode |
 | Live trigger arrivals, warm-up, coverage and redeploy | Deferred; no deployed cadence claim |
 | Live conditional-write arbitration and overlapping probes | Deferred; known Viceroy discrepancies remain nonblocking |
 | Live service-to-service ACK and deliberately lost ACK → retry | Deferred; synthetic two-module recovery is verified |
-| Slow/unavailable worker within health-check budget | Beta.8 injected fetch recovery verified; deployed qualification and slow-KV bound pending |
+| Slow/unavailable worker within health-check budget | Injected fetch recovery verified; deployed qualification and slow-KV bound pending |
 
 For the eventual bounded live run, use the setup in [trigger](trigger.md) and
 [dispatch](dispatch.md). Identify receiver/worker service versions, trigger

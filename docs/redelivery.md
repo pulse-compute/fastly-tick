@@ -2,7 +2,7 @@
 
 FT-05 completes the delivery transitions on top of the [registry and slot
 contract](registry.md). Dispatch remains compiled off pending deployed
-qualification with the pinned Pulse beta.8 packages.
+qualification with the pinned Pulse packages.
 The default app can prepare records but does not consume retry attempts or
 resolve worker credentials. The enabled test variant executes the real emitted
 Wasm; no production gate or provider code is patched.
