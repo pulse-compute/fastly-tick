@@ -137,6 +137,22 @@ dropped-slot marker still match. A newer record cannot be overwritten. `x-tick-d
 an observed worker ACK; an uncertain settlement can still leave storage pending.
 Tick never polls for completion or reads the ACK body.
 
+Fastly accepts about one write per second to each KV item, and the settlement
+usually lands well under a second after the attempt's reservation on the same
+key, so it can be throttled. When an observed ACK's settlement does not confirm
+`stored`, the receiver also writes **`fastly-tick-v1/ack/<id>`**:
+`{ "version": 1, "runId": "uptime:slot:60000", "scheduledForMs": 60000 }`. It is
+one item per worker, written at most once per slot (`insertIfAbsent`, or CAS over
+an older slot's ACK), never over a newer one. Before retrying, retiring or
+replacing an attempted pending record whose in-flight deadline has passed, a sweep
+reads that worker's ACK record. An exact `runId` and slot match counts as
+`acked`: no send, no exhaustion, no `dropped` count, and the current slot's record
+converges to the settled form through the usual CAS. The ACK record can only
+suppress sends. A missing, unreadable, other-slot or out-of-budget ACK record
+leaves ordinary recovery unchanged, so the worst case is the duplicate delivery
+the worker contract already allows. A malformed one fails closed like other
+persisted state.
+
 At most eight active worker records exist for an unchanged registry. Removed IDs
 are no longer read and their records are left for operator cleanup; continuously
 inventing new IDs is not a supported retention policy. The application stores no
@@ -145,9 +161,11 @@ per-run history. No delete or unconditional write is used in the receiver.
 ## Bounds and verification
 
 One sweep performs at most one registry read, two delivery reads, two first-attempt
-conditional writes, two sends, two settlement reads and two settlement CAS writes.
-Including sweep coordination, the maximum is six reads and five conditional
-writes. There are two explicit delivery blocks because Native does not admit
+conditional writes, two sends, two settlement reads and two settlement CAS writes,
+plus up to two ACK-record reads before deciding and, only when a settlement does
+not land, two ACK-record reads and two ACK-record writes. Including sweep
+coordination, the maximum is ten reads and seven conditional writes; a sweep whose
+settlements land needs no ACK-record writes. There are two explicit delivery blocks because Native does not admit
 writes/fetches inside read loops; the scan itself is pure and literally capped at
 eight. No compiler/runtime/package is patched.
 

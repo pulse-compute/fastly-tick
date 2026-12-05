@@ -5,6 +5,9 @@ import type { ScalarRecord } from '@pulse-compute/pulse/schema'
 // counts modulo 840 (the LCM of registry sizes 1–8) and is authoritative when
 // present; `nextWorkerIndex` mirrors it modulo eight for older receivers.
 export interface Sweep { version: number; nextSweepAtMs: number; nextWorkerIndex?: number; rotation?: number }
+// The latest confirmed worker ACK, kept apart from the delivery record so a
+// throttled settlement write cannot turn an accepted invocation into redelivery.
+export interface Ack { version: number; runId: string; scheduledForMs: number }
 export interface Worker {
   id: string; enabled: boolean; everyMs: number; backend: string; path: string
   method: string; authSecretRef: string; ackTimeoutMs: number; maxAttempts: number
@@ -43,6 +46,7 @@ export default defineSchemaRegistry({
       maxArrayItems: 8, maxObjectMembers: 12, maxStringLength: 64, maxKeyLength: 32,
     } }),
     'tick.Delivery': schema<Delivery>(),
+    'tick.Ack': schema<Ack>(),
     'tick.Observation': schema<Observation>(),
     'tick.Status': schema<Status>(),
   },

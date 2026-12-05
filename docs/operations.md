@@ -19,7 +19,10 @@ curl -sS -H 'x-tick-probe-token: fixture-only-not-a-credential' \
 
 Omit `x-tick-worker-id` for the sweep alone. A supplied ID must be 1–32 lowercase
 letters, digits, `_` or `-`, with no duplicate selector. The endpoint reads the
-sweep and at most one worker delivery record. It never reads the registry,
+sweep and at most one worker delivery record. For an attempted `pending` record it
+also reads that worker's ACK record and reports `acked` when it holds the same
+invocation, since a throttled settlement can leave an accepted attempt pending.
+It never reads the registry,
 resolves worker credentials, claims a sweep, writes KV, sends work, or records
 itself as a heartbeat. A selector may name a retired worker's record; this view
 does not imply current registry membership or enablement.
@@ -33,7 +36,7 @@ recent liveness. A future sweep deadline alone does not prove fresh heartbeats.
 
 Invalid values and failed reads are labeled without echoing raw KV. Schema
 failure or an unavailable clock returns `503 status unavailable`; it cannot
-affect probe health. The second read is skipped after the 1,500ms elapsed fence.
+affect probe health. Later reads are skipped after the 1,500ms elapsed fence.
 The provider's fixed KV wait remains a qualification gap for this endpoint too.
 The status settings mirror the shipped probe constants and must be updated when
 dispatch/PoP settings change; the enabled test variant is not a deployment.

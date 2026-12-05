@@ -4,7 +4,7 @@ import { Readable } from 'node:stream'
 import { collect, fromHeaders, normalize, parseEvent, summarize } from '../scripts/observe.mjs'
 import { authority, execute, key, store, token } from './admission-fixture.mjs'
 import { enabledReceiver, worker, workerToken, workerUrl } from './dispatch-fixture.mjs'
-import { deliveryKey, entry, record, registry, registryState, seed } from './registry-fixture.mjs'
+import { ackKey, deliveryKey, entry, record, registry, registryState, seed } from './registry-fixture.mjs'
 
 const enabled = enabledReceiver()
 after(() => enabled.cleanup())
@@ -54,6 +54,19 @@ test('status rejects invalid auth and worker selectors before KV; accepts no cal
   assert.equal(value.liveGate, 'deferred')
 })
 
+test('status reports an ACK kept in the ACK record only for the pending invocation it closes', () => {
+  const headers = { 'x-tick-probe-token': token, 'x-tick-worker-id': 'uptime' }
+  const state = seed(authority(), deliveryKey('uptime'), record('uptime', { status: 'pending', nextAttemptAtMs: 75000, inFlightUntilMs: 61500 }))
+  assert.equal(snapshot(state, { headers }).value.deliveryStatus, 'pending')
+  seed(state, ackKey('uptime'), { version: 1, runId: 'uptime:slot:0', scheduledForMs: 0 })
+  assert.equal(snapshot(state, { headers }).value.deliveryStatus, 'pending')
+  seed(state, ackKey('uptime'), { version: 1, runId: 'uptime:slot:60000', scheduledForMs: 60000 })
+  assert.equal(snapshot(state, { headers }).value.deliveryStatus, 'acked')
+  const failed = snapshot(state, { headers, fault: (stage, detail) =>
+    stage === 'lookup' && detail.key === ackKey('uptime') ? { status: 1 } : undefined })
+  assert.equal(failed.value.deliveryStatus, 'pending')
+})
+
 test('status reads one sweep plus at most one worker, without changing state or echoing raw KV', () => {
   const state = authority({ version: 1, nextSweepAtMs: 75000, nextWorkerIndex: 1, hidden: 'secret-payload' })
   seed(state, deliveryKey('uptime'), record('uptime', { hidden: 'secret-payload' }))
@@ -70,7 +83,8 @@ test('status reads one sweep plus at most one worker, without changing state or 
     const selected = snapshot(state, { headers: { 'x-tick-probe-token': token, 'x-tick-worker-id': 'uptime' } })
     assert.equal(selected.value.deliveryStatus, deliveryStatus)
     assert.equal(selected.value.droppedScheduledForMs, -1)
-    assert.equal(selected.result.calls.filter(call => call.stage === 'lookup').length, 2)
+    // An attempted pending record also reads that worker's ACK record.
+    assert.equal(selected.result.calls.filter(call => call.stage === 'lookup').length, deliveryStatus === 'pending' ? 3 : 2)
     assert.deepEqual(selected.result.logs, [])
     assert.ok(!selected.result.response.body.includes('secret-payload'))
     assert.ok(!selected.result.response.body.includes(token))

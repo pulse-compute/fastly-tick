@@ -1,7 +1,29 @@
 import { Pulse } from '@pulse-compute/pulse'
-import type { Sweep, Registry, Delivery } from './schemas.js'
+import type { PulseContext } from '@pulse-compute/pulse'
+import type { Sweep, Registry, Delivery, Ack } from './schemas.js'
 
 const app = new Pulse({ auto: true })
+
+// Fastly accepts about one write per second to each KV item, so the settlement
+// that follows a fast ACK on the same delivery key can be throttled. Keep a
+// confirmed ACK in its own per-worker item when that happens. This record can
+// only suppress later sends of the same invocation; it never authorizes one.
+// It is written at most once per slot, and never over a newer slot's ACK.
+async function recordAck(ctx: PulseContext, key: string, runId: string, scheduledForMs: number): Promise<string> {
+  const records = ctx.kv<Ack>('tick')
+  const seen = await records.getVersioned(key)
+  if (seen.status === 'not-found') {
+    const inserted = await records.insertIfAbsent(key, { version: 1, runId, scheduledForMs })
+    return inserted.status
+  }
+  if (seen.status !== 'found') return 'read-failed'
+  ctx.encodeJson(seen.value, 'tick.Ack')
+  if (seen.value.version !== 1) return 'invalid'
+  if (seen.value.runId === runId) return 'present'
+  if (seen.value.scheduledForMs >= scheduledForMs) return 'newer'
+  const replaced = await records.compareAndSwap(key, seen.generation, { version: 1, runId, scheduledForMs })
+  return replaced.status
+}
 
 app.get('/__tick/probe', async (ctx) => {
   // Keep normalized header-list auth and duplicate rejection after the beta.8
@@ -237,6 +259,7 @@ app.get('/__tick/probe', async (ctx) => {
             }
           }
           const deliveries = ctx.kv<Delivery>('tick')
+          const ackRecords = ctx.kv<Ack>('tick')
           // Native admits only selected read effects in loops. Keep two explicit
           // conditional-write/send blocks, matching the hard two-worker cap.
           let retryFence = -1
@@ -251,6 +274,7 @@ app.get('/__tick/probe', async (ctx) => {
               const scheduledForMs = clock.unixEpochMs - (clock.unixEpochMs % item.everyMs)
               const runId = item.id + ':slot:' + scheduledForMs
               const deliveryKey = 'fastly-tick-v1/delivery/' + item.id
+              const ackKey = 'fastly-tick-v1/ack/' + item.id
               const deliveryRead = await deliveries.getVersioned(deliveryKey)
               let observedSlotMs = -1
               let observedLeaseMs = -1
@@ -262,6 +286,7 @@ app.get('/__tick/probe', async (ctx) => {
               let previousRetryAtMs = scheduledForMs
               let droppedScheduledForMs = -1
               let dropping = false
+              let promote = false
               if (deliveryRead.status === 'found') {
                 ctx.state.set('tickPhase', 'delivery')
                 ctx.encodeJson(deliveryRead.value, 'tick.Delivery')
@@ -284,11 +309,34 @@ app.get('/__tick/probe', async (ctx) => {
                   eligible = old.scheduledForMs < scheduledForMs && old.inFlightUntilMs <= beforeRead.unixEpochMs
                   ready = old.runId === runId && old.everyMs === item.everyMs && old.status === 'pending' &&
                     old.attempts === 0 && old.inFlightUntilMs === 0
+                  // A throttled settlement can leave an ACKed attempt pending. Its separate
+                  // ACK record closes it; a missing or unreadable record changes nothing.
+                  let observedStatus = old.status
+                  if (dispatchEnabled && retryFence < 0 && old.status === 'pending' && old.attempts > 0 &&
+                      old.inFlightUntilMs <= beforeRead.unixEpochMs) {
+                    const beforeAckRead = await ctx.time.now()
+                    if (beforeAckRead.status === 'ok' && beforeAckRead.unixEpochMs >= beforeRead.unixEpochMs &&
+                        beforeAckRead.unixEpochMs - clock.unixEpochMs < kvBudgetMs) {
+                      const ackRead = await ackRecords.getVersioned(ackKey)
+                      if (ackRead.status === 'found') {
+                        ctx.encodeJson(ackRead.value, 'tick.Ack')
+                        if (ackRead.value.version === 1 && ackRead.value.runId === old.runId &&
+                            ackRead.value.scheduledForMs === old.scheduledForMs) observedStatus = 'acked'
+                      }
+                    }
+                  }
+                  // Converge the current slot's record to the settled form a later sweep can trust.
+                  promote = observedStatus === 'acked' && old.status === 'pending' && !eligible &&
+                    old.runId === runId && old.everyMs === item.everyMs
+                  if (promote) {
+                    attemptNumber = old.attempts
+                    previousRetryAtMs = old.nextAttemptAtMs
+                  }
                   if (old.droppedScheduledForMs !== undefined) droppedScheduledForMs = old.droppedScheduledForMs
-                  dropping = eligible && old.status === 'pending'
+                  dropping = eligible && observedStatus === 'pending'
                   if (dropping) droppedScheduledForMs = old.scheduledForMs
                   if (dispatchEnabled && old.runId === runId && old.everyMs === item.everyMs &&
-                      old.status === 'pending' && old.attempts > 0 && old.inFlightUntilMs <= beforeRead.unixEpochMs) {
+                      observedStatus === 'pending' && old.attempts > 0 && old.inFlightUntilMs <= beforeRead.unixEpochMs) {
                     if (old.attempts >= item.maxAttempts) {
                       retire = true
                       attemptNumber = old.attempts
@@ -300,7 +348,7 @@ app.get('/__tick/probe', async (ctx) => {
                   }
                 }
               }
-              if (eligible || ready || retry || retire) {
+              if (eligible || ready || retry || retire || promote) {
                 const beforeWrite = await ctx.time.now()
                 if (beforeWrite.status !== 'ok' || beforeWrite.unixEpochMs < beforeRead.unixEpochMs ||
                     beforeWrite.unixEpochMs - clock.unixEpochMs >= kvBudgetMs) registryStatus = 'budget-exhausted'
@@ -311,10 +359,10 @@ app.get('/__tick/probe', async (ctx) => {
                   // attempt is a conditional state change with no worker request.
                   const candidateDelivery = {
                     version: 1, runId, scheduledForMs, everyMs: item.everyMs,
-                    status: retire ? 'exhausted' : 'pending',
+                    status: promote ? 'acked' : retire ? 'exhausted' : 'pending',
                     attempts: dispatchEnabled ? attemptNumber : 0,
-                    nextAttemptAtMs: retire ? previousRetryAtMs : dispatchEnabled ? beforeWrite.unixEpochMs + resolutionMs : scheduledForMs,
-                    inFlightUntilMs: dispatchEnabled && !retire ? beforeWrite.unixEpochMs + item.ackTimeoutMs + 500 : 0,
+                    nextAttemptAtMs: retire || promote ? previousRetryAtMs : dispatchEnabled ? beforeWrite.unixEpochMs + resolutionMs : scheduledForMs,
+                    inFlightUntilMs: dispatchEnabled && !retire && !promote ? beforeWrite.unixEpochMs + item.ackTimeoutMs + 500 : 0,
                     droppedScheduledForMs,
                   }
                   let claimed = 'not-stored'
@@ -335,7 +383,7 @@ app.get('/__tick/probe', async (ctx) => {
                     selected++
                     if (dropping && claimed === 'stored') dropped++
                     if (retire) { exhausted++; dispatch = 'exhausted' }
-                    else if (dispatchEnabled) {
+                    else if (dispatchEnabled && !promote) {
                       const workerToken = await ctx.secret.get('UPTIME_TICK_TOKEN')
                       let validToken = true
                       if (!workerToken || workerToken.length < 32 || workerToken.length > 256) validToken = false
@@ -397,6 +445,7 @@ app.get('/__tick/probe', async (ctx) => {
                             else invalidAcks++
                             // Settle only the identical attempt under its current generation.
                             const outcome = dispatch === 'acked' ? 'acked' : attemptNumber >= item.maxAttempts ? 'exhausted' : 'pending'
+                            let ackSettled = false
                             if (afterAck.unixEpochMs - clock.unixEpochMs < requestWorkBudgetMs - 500) {
                               const receipt = await deliveries.getVersioned(deliveryKey)
                               if (receipt.status === 'found') {
@@ -416,6 +465,7 @@ app.get('/__tick/probe', async (ctx) => {
                                       droppedScheduledForMs,
                                     })
                                     if (settled.status === 'stored' && outcome === 'exhausted') exhausted++
+                                    if (settled.status === 'stored' && outcome === 'acked') ackSettled = true
                                     if (settled.status === 'stored' && outcome === 'pending' && item.sameHeartbeatRetry === true &&
                                         second === -1 && attemptNumber === 1) {
                                       retryFence = candidateDelivery.inFlightUntilMs
@@ -425,6 +475,13 @@ app.get('/__tick/probe', async (ctx) => {
                                     }
                                   }
                                 }
+                              }
+                            }
+                            if (dispatch === 'acked' && !ackSettled) {
+                              const beforeAckRecord = await ctx.time.now()
+                              if (beforeAckRecord.status === 'ok' && beforeAckRecord.unixEpochMs >= afterAck.unixEpochMs &&
+                                  beforeAckRecord.unixEpochMs - clock.unixEpochMs < requestWorkBudgetMs - 500) {
+                                const ackRecorded = await recordAck(ctx, ackKey, runId, scheduledForMs)
                               }
                             }
                           }
@@ -447,6 +504,7 @@ app.get('/__tick/probe', async (ctx) => {
               const scheduledForMs = clock.unixEpochMs - (clock.unixEpochMs % item.everyMs)
               const runId = item.id + ':slot:' + scheduledForMs
               const deliveryKey = 'fastly-tick-v1/delivery/' + item.id
+              const ackKey = 'fastly-tick-v1/ack/' + item.id
               const deliveryRead = await deliveries.getVersioned(deliveryKey)
               let observedSlotMs = -1
               let observedLeaseMs = -1
@@ -458,6 +516,7 @@ app.get('/__tick/probe', async (ctx) => {
               let previousRetryAtMs = scheduledForMs
               let droppedScheduledForMs = -1
               let dropping = false
+              let promote = false
               if (deliveryRead.status === 'found') {
                 ctx.state.set('tickPhase', 'delivery')
                 ctx.encodeJson(deliveryRead.value, 'tick.Delivery')
@@ -480,11 +539,34 @@ app.get('/__tick/probe', async (ctx) => {
                   eligible = old.scheduledForMs < scheduledForMs && old.inFlightUntilMs <= beforeRead.unixEpochMs
                   ready = old.runId === runId && old.everyMs === item.everyMs && old.status === 'pending' &&
                     old.attempts === 0 && old.inFlightUntilMs === 0
+                  // A throttled settlement can leave an ACKed attempt pending. Its separate
+                  // ACK record closes it; a missing or unreadable record changes nothing.
+                  let observedStatus = old.status
+                  if (dispatchEnabled && retryFence < 0 && old.status === 'pending' && old.attempts > 0 &&
+                      old.inFlightUntilMs <= beforeRead.unixEpochMs) {
+                    const beforeAckRead = await ctx.time.now()
+                    if (beforeAckRead.status === 'ok' && beforeAckRead.unixEpochMs >= beforeRead.unixEpochMs &&
+                        beforeAckRead.unixEpochMs - clock.unixEpochMs < kvBudgetMs) {
+                      const ackRead = await ackRecords.getVersioned(ackKey)
+                      if (ackRead.status === 'found') {
+                        ctx.encodeJson(ackRead.value, 'tick.Ack')
+                        if (ackRead.value.version === 1 && ackRead.value.runId === old.runId &&
+                            ackRead.value.scheduledForMs === old.scheduledForMs) observedStatus = 'acked'
+                      }
+                    }
+                  }
+                  // Converge the current slot's record to the settled form a later sweep can trust.
+                  promote = observedStatus === 'acked' && old.status === 'pending' && !eligible &&
+                    old.runId === runId && old.everyMs === item.everyMs
+                  if (promote) {
+                    attemptNumber = old.attempts
+                    previousRetryAtMs = old.nextAttemptAtMs
+                  }
                   if (old.droppedScheduledForMs !== undefined) droppedScheduledForMs = old.droppedScheduledForMs
-                  dropping = eligible && old.status === 'pending'
+                  dropping = eligible && observedStatus === 'pending'
                   if (dropping) droppedScheduledForMs = old.scheduledForMs
                   if (dispatchEnabled && old.runId === runId && old.everyMs === item.everyMs &&
-                      old.status === 'pending' && old.attempts > 0 && old.inFlightUntilMs <= beforeRead.unixEpochMs) {
+                      observedStatus === 'pending' && old.attempts > 0 && old.inFlightUntilMs <= beforeRead.unixEpochMs) {
                     if (old.attempts >= item.maxAttempts) {
                       retire = true
                       attemptNumber = old.attempts
@@ -498,7 +580,7 @@ app.get('/__tick/probe', async (ctx) => {
                   }
                 }
               }
-              if (retryFence >= 0 ? retry : eligible || ready || retry || retire) {
+              if (retryFence >= 0 ? retry : eligible || ready || retry || retire || promote) {
                 const beforeWrite = await ctx.time.now()
                 if (beforeWrite.status !== 'ok' || beforeWrite.unixEpochMs < beforeRead.unixEpochMs ||
                     beforeWrite.unixEpochMs - clock.unixEpochMs >= (retryFence >= 0 ? requestWorkBudgetMs - item.ackTimeoutMs - 500 : kvBudgetMs) ||
@@ -510,10 +592,10 @@ app.get('/__tick/probe', async (ctx) => {
                   // attempt is a conditional state change with no worker request.
                   const candidateDelivery = {
                     version: 1, runId, scheduledForMs, everyMs: item.everyMs,
-                    status: retire ? 'exhausted' : 'pending',
+                    status: promote ? 'acked' : retire ? 'exhausted' : 'pending',
                     attempts: dispatchEnabled ? attemptNumber : 0,
-                    nextAttemptAtMs: retire ? previousRetryAtMs : dispatchEnabled ? beforeWrite.unixEpochMs + resolutionMs : scheduledForMs,
-                    inFlightUntilMs: dispatchEnabled && !retire ? beforeWrite.unixEpochMs + item.ackTimeoutMs + 500 : 0,
+                    nextAttemptAtMs: retire || promote ? previousRetryAtMs : dispatchEnabled ? beforeWrite.unixEpochMs + resolutionMs : scheduledForMs,
+                    inFlightUntilMs: dispatchEnabled && !retire && !promote ? beforeWrite.unixEpochMs + item.ackTimeoutMs + 500 : 0,
                     droppedScheduledForMs,
                   }
                   let claimed = 'not-stored'
@@ -534,7 +616,7 @@ app.get('/__tick/probe', async (ctx) => {
                     selected++
                     if (dropping && claimed === 'stored') dropped++
                     if (retire) { exhausted++; dispatch = 'exhausted' }
-                    else if (dispatchEnabled) {
+                    else if (dispatchEnabled && !promote) {
                       const workerToken = await ctx.secret.get('UPTIME_TICK_TOKEN')
                       let validToken = true
                       if (!workerToken || workerToken.length < 32 || workerToken.length > 256) validToken = false
@@ -581,6 +663,7 @@ app.get('/__tick/probe', async (ctx) => {
                             else invalidAcks++
                             // Settle only the identical attempt under its current generation.
                             const outcome = dispatch === 'acked' ? 'acked' : attemptNumber >= item.maxAttempts ? 'exhausted' : 'pending'
+                            let ackSettled = false
                             if (afterAck.unixEpochMs - clock.unixEpochMs < requestWorkBudgetMs - 500) {
                               const receipt = await deliveries.getVersioned(deliveryKey)
                               if (receipt.status === 'found') {
@@ -600,8 +683,16 @@ app.get('/__tick/probe', async (ctx) => {
                                       droppedScheduledForMs,
                                     })
                                     if (settled.status === 'stored' && outcome === 'exhausted') exhausted++
+                                    if (settled.status === 'stored' && outcome === 'acked') ackSettled = true
                                   }
                                 }
+                              }
+                            }
+                            if (dispatch === 'acked' && !ackSettled) {
+                              const beforeAckRecord = await ctx.time.now()
+                              if (beforeAckRecord.status === 'ok' && beforeAckRecord.unixEpochMs >= afterAck.unixEpochMs &&
+                                  beforeAckRecord.unixEpochMs - clock.unixEpochMs < requestWorkBudgetMs - 500) {
+                                const ackRecorded = await recordAck(ctx, ackKey, runId, scheduledForMs)
                               }
                             }
                           }
@@ -676,7 +767,8 @@ app.get('/__tick/probe', async (ctx) => {
   })
 })
 
-// At most two versioned reads, no registry scan, claim, worker credential or send.
+// At most three versioned reads (sweep, one worker's delivery and, for an attempted
+// pending delivery, its ACK record); no registry scan, claim, worker credential or send.
 // Optional x-tick-worker-id selects one current record; this is not trigger history.
 app.get('/__tick/status', async (ctx) => {
   const headers = ctx.req.headers
@@ -749,6 +841,21 @@ app.get('/__tick/status', async (ctx) => {
              value.droppedScheduledForMs >= value.scheduledForMs || value.droppedScheduledForMs % 1 !== 0))) deliveryRead = 'invalid'
         else {
           deliveryStatus = value.status
+          // An attempted pending record may hold an ACK whose settlement was
+          // throttled; report the ACK record's outcome for that same invocation.
+          if (value.status === 'pending' && value.attempts > 0) {
+            const beforeAckRead = await ctx.time.now()
+            if (beforeAckRead.status === 'ok' && beforeAckRead.unixEpochMs >= beforeRead.unixEpochMs &&
+                beforeAckRead.unixEpochMs - clock.unixEpochMs < 1500) {
+              const ackRecords = ctx.kv<Ack>('tick')
+              const ack = await ackRecords.getVersioned('fastly-tick-v1/ack/' + workerId)
+              if (ack.status === 'found') {
+                ctx.encodeJson(ack.value, 'tick.Ack')
+                if (ack.value.version === 1 && ack.value.runId === value.runId &&
+                    ack.value.scheduledForMs === value.scheduledForMs) deliveryStatus = 'acked'
+              }
+            }
+          }
           scheduledForMs = value.scheduledForMs
           attempts = value.attempts
           nextAttemptAtMs = value.nextAttemptAtMs
@@ -828,12 +935,35 @@ app.error(async (error, ctx, next) => {
                 const outcome = accepted ? 'acked' : ctx.state.get('retryLimit') === '2' ? 'exhausted' : 'pending'
                 const current = await deliveries.getVersioned(key)
                 const finalTime = await ctx.time.now()
+                let ackSettled = false
                 if (current.status === 'found' && ctx.encodeJson(current.value, 'tick.Delivery') === ctx.encodeJson(nextClaim, 'tick.Delivery') &&
                     finalTime.status === 'ok' && finalTime.unixEpochMs >= seen.unixEpochMs && finalTime.unixEpochMs < deadline) {
-                  await deliveries.compareAndSwap(key, current.generation, {
+                  const settled = await deliveries.compareAndSwap(key, current.generation, {
                     version: 1, runId: claim.runId, scheduledForMs: claim.scheduledForMs, everyMs: claim.everyMs,
                     status: outcome, attempts: 2, nextAttemptAtMs: nextClaim.nextAttemptAtMs,
                     inFlightUntilMs: 0, droppedScheduledForMs: claim.droppedScheduledForMs })
+                  if (settled.status === 'stored' && outcome === 'acked') ackSettled = true
+                }
+                // This path writes the delivery key three times within seconds, so
+                // its settlement is the most likely to be throttled. Native error
+                // handlers cannot call source helpers; this mirrors recordAck.
+                if (accepted && !ackSettled) {
+                  const ackTime = await ctx.time.now()
+                  if (ackTime.status === 'ok' && ackTime.unixEpochMs >= seen.unixEpochMs && ackTime.unixEpochMs < deadline) {
+                    const ackRecords = ctx.kv<Ack>('tick')
+                    const ackKey = 'fastly-tick-v1/ack/' + worker
+                    const ackSeen = await ackRecords.getVersioned(ackKey)
+                    if (ackSeen.status === 'not-found') {
+                      await ackRecords.insertIfAbsent(ackKey, { version: 1, runId: claim.runId, scheduledForMs: claim.scheduledForMs })
+                    } else if (ackSeen.status === 'found') {
+                      ctx.encodeJson(ackSeen.value, 'tick.Ack')
+                      if (ackSeen.value.version === 1 && ackSeen.value.runId !== claim.runId &&
+                          ackSeen.value.scheduledForMs < claim.scheduledForMs) {
+                        await ackRecords.compareAndSwap(ackKey, ackSeen.generation,
+                          { version: 1, runId: claim.runId, scheduledForMs: claim.scheduledForMs })
+                      }
+                    }
+                  }
                 }
                 // Match normal dispatch reporting. The worker reply and durable settlement are separate observations.
                 return ctx.text('healthy', { headers: {
