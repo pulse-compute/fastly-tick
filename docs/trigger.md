@@ -1,11 +1,31 @@
-# FT-01 — trigger setup and deferred live validation
+# Trigger routing and warm-up
 
-Status: FT-01 implementation is complete. **Logging and live cadence validation
-are explicitly deferred, not blockers for FT-01 or FT-02 implementation.** Live
-arrivals, site coverage, redeploy behavior, and Native log delivery remain
-unverified. No Fastly account credentials were available during implementation.
+## Recommended production routing
 
-## Receiver and dedicated trigger
+Use one dedicated VCL hostname, for example `tick.example.com`, as the entry for the trigger and worker traffic. Give each origin its own DNS name and valid TLS certificate. Configure each static backend's address, Host override, TLS SNI and certificate name to match the next hop. The receiver and worker origin names must resolve to their own services.
+
+| Caller and destination | Method and path | Handling |
+| --- | --- | --- |
+| Operator → entry | `GET /__tick/warm` | Return a small synthetic 200 at VCL. This route requires no secret and does no worker or receiver work. |
+| Operator → entry | `GET /__tick/status` | Pass uncached to `receiver.example.com`. Forward the supplied probe token and optional worker selector. The receiver authenticates the request. |
+| VCL backend health checker → receiver origin | `GET /__tick/probe` | Configure the probe on the direct receiver backend with the dedicated probe token, the `healthcheck` kind header and expected status 200. This request bypasses the entry's client routes. |
+| Receiver → entry → worker origin | `POST /__tick/run` | Pass uncached to `worker.example.com`. Preserve the body, worker bearer credential, invocation headers and the worker's response status and ACK header. The worker authenticates and deduplicates. |
+| Any other host, method or path at the entry | Any | Return 404 locally, including for a client request to `/__tick/probe`. |
+
+Implement the pass rules in the entry's receive VCL before any default backend selection. Match the configured Host, method and exact URL path. Never inject a probe or worker credential into client requests. Strip the probe token on the worker route and the worker Authorization header on the status route. Forward no rejected request to an origin.
+
+For this topology, set **every** worker fetch URL in `src/index.ts` and its static binding in `.pulse/config.ts` to the entry hostname. Point the receiver's named `uptime` backend at that entry. On the entry, the worker backend must point to the **direct worker origin**. Pointing it back at the entry would loop. A deployment can keep the receiver and worker origin names addressable for direct diagnostics under their existing authentication requirements.
+
+The [Terraform module](terraform.md) and the standalone setup below provision the direct-worker baseline with a dedicated trigger. Neither installs these entry routes. To adopt the shared entry, configure both origins and routes in the VCL service's owning infrastructure, review the receiver package and backend binding, and keep only the intended production health check active. Simply aliasing the trigger domain or setting `worker_host` to `trigger_host` in the stock module does not implement this topology.
+
+## Verifying the flywheel
+
+1. With dispatch off, smoke the direct authenticated receiver and confirm the entry's synthetic warm route, protected status, and 404 for a client probe. An unauthenticated worker POST must be rejected by the worker. Warm the entry once per available vantage point.
+2. Watch receiver stdout for healthcheck-tagged arrivals and compare multiple direct status samples for advancing sweep deadlines. A direct manual probe can claim work and confound the observation. Status reads through the entry also generate traffic there.
+3. With a reviewed dispatch-enabled build and one eligible worker, correlate a receiver send, a worker POST through the entry and a newer durably ACKed slot. Stop manual entry traffic, observe additional slots and repeat after redeploy. If the clock goes quiet, warm the entry once and verify both sweep and worker progress.
+4. To measure truly idle behavior, run a separate multi-day observation with dispatch off and no requests to the entry after initial warm-up. Use receiver logs or direct read-only status. Record service versions, profile, elapsed time, merged arrival gaps and sweep movement. An active worker feeding the entry tests a different operating condition.
+
+## Standalone dedicated trigger setup
 
 The [Terraform setup](terraform.md) is an alternative that creates both services
 and stores, uploads the reviewed receiver package and supports explicit staged
@@ -58,23 +78,7 @@ its backend health status and the saved values before recording live proof.
 
 ## Timing and routing
 
-| Setting | Initial value |
-| --- | --- |
-| Probe | `GET /__tick/probe`, HTTP/1.1, expected 200 |
-| Health-check interval | 15,000 ms |
-| Health-check timeout | 5,000 ms |
-| Planned future KV / two ACK waits / overhead | 1,500 / 2,000 / 500 ms |
-| Response reserve | 1,000 ms |
-| Health window / threshold / initial successes | 5 / 3 / 3 |
-| Address, Host override, TLS SNI and certificate name | Receiver hostname |
-| Transport | TLS, port 443, certificate verification enabled |
-
-The budget is a configuration constraint, **not measured latency or a runtime
-deadline implementation**. FT-03/FT-06 must enforce bounded waits and validate
-the budget under failure. The health-check API documents a 1-second to 1-hour
-interval range; it documents timeout units but no general maximum. The selected
-5-second timeout still requires account-side validation. Do not silently reduce
-it if Fastly rejects it; reconcile the work budget first.
+Set the same timing profile for the receiver build and trigger. The default `standard` profile checks every 15,000 ms with a 5,000 ms timeout. The `five-second` profile checks every 5,000 ms with a 4,500 ms timeout. Both configure a 5-check window, threshold 3 and 3 initial successes. The probe uses HTTPS with verified TLS on port 443, HTTP/1.1 and an expected 200. See [settings](settings.md) for work and response reserves.
 
 ## Warm-up and redeploy observations
 
@@ -96,7 +100,7 @@ exact versions and artifact digest. Fastly documents that backend changes reset
 health state; unchanged backend/health-check configuration preserves it. Compare
 the observations with those expectations, including gaps and duplicates.
 
-## Deferred observation and Native logging
+## Observation and Native logging
 
 The receiver attempts to emit an authenticated `fastly_tick.probe` event with a
 provider wall-clock sample, receiver name, and probe kind. The trigger supplies
@@ -118,7 +122,7 @@ PULSE_VICEROY_BIN=/absolute/path/to/viceroy npm run test:native-logs
 `npm run test:native` verifies HTTP behavior only and passes independently.
 The hosted procedure also checks delivery from the active service version.
 
-After a provider fix establishes real stdout delivery, collect a short receiver
+On the active receiver, collect a short
 `fastly log-tail --service-id "$RECEIVER_SERVICE_ID" --stream stdout --timestamps`
 session, stop it after the
 observation window, and feed the resulting plain stdout lines to:
@@ -134,17 +138,14 @@ never claims the live gate passed automatically. Gaps describe merged arrivals,
 not a 15-second per-site guarantee; log loss, multiple sites/IPs, and clock skew
 affect them. An empty sample has unknown gaps, not zero gaps. Preserve a concise
 summary plus deployment identities and delete raw observation logs afterward.
-Beta.8 includes the redaction repair tracked in
+The pinned release includes the redaction repair tracked in
 [Pulse #254](https://github.com/pulse-compute/pulse/issues/254); actual guest writes
 now preserve post-KV metric keys and credentials remain excluded. The
 [production procedure](operations.md#production-log-tail-and-report) keeps stdio
 delivery qualification separate. Until that gate passes, use the protected HTTP
 view; do not infer zero work from missing or rejected log events.
 
-The deferred operational checks do not prevent completing FT-01 or proceeding
-with FT-02. They remain unverified until recorded. Known Viceroy KV/CAS failures
-are also nonblocking, with live KV smoke testing deferred by the owner; see
-[FT-02 admission](admission.md).
+The [hosted trial](https://github.com/pulse-compute/fastly-tick/pull/27) observed 107 healthcheck-tagged arrivals in three minutes after warming two ingress locations. The longest merged arrival gap was 11.989 seconds on the five-second profile. Receiver executing-site identity and long-idle continuity remain open.
 
 ## References checked for this implementation
 

@@ -1,19 +1,15 @@
 # FT-03 — fixed worker dispatch and exact ACK
 
-The static transport and worker fixture use Pulse rc.1. **Dispatch remains
-disabled by default pending deployed qualification.** Native timeout, recoverable
-transport failure, missing-header and structured-log contracts are checked in the
-normal injected-ABI gate. Viceroy KV/CAS discrepancies remain nonblocking; live
-cadence and deployed smoke remain deferred. Run `npm run test:native-logs` to check receiver stdout over HTTP.
+The static transport and worker fixture use Pulse rc.1. Dispatch is disabled by default. The normal injected-ABI gate covers timeouts, transport failures, missing headers and structured logs. A [hosted trial](https://github.com/pulse-compute/fastly-tick/pull/27) exercised real service-to-service ACKs.
 
 ## Fixed descriptor
 
 An admitted sweep uses literal POST calls to
 `https://uptime.example.com/__tick/run`, bound to the preconfigured **`uptime`**
-backend. This hostname is a placeholder; replace it at the literal call site and
+backend. This hostname is a placeholder; replace it at every literal call site and
 in `.pulse/config.ts` before any deployment that enables dispatch. No dynamic
 backends, caller-selected URLs, registry-loaded paths, or custom header maps are
-accepted. Configure the actual backend with worker address, Host override, TLS
+accepted. Use the [VCL entry](trigger.md#recommended-production-routing) as the next hop for the flywheel, or the worker origin for direct dispatch. Configure its address, Host override, TLS
 SNI, certificate verification, and short connect/first-byte timeouts.
 
 The dedicated **`UPTIME_TICK_TOKEN`** is read from the existing `tick_secrets`
@@ -37,7 +33,7 @@ Content-Type: application/json
 This fixed invocation is the original FT-03 transport example.
 [FT-04](registry.md) now supplies bounded registry selection, stable UTC slot IDs,
 conditional first-attempt records and ACK settlement. [FT-05](redelivery.md) supplies bounded
-redelivery; the current path never retries within a sweep. No incoming header can replace any protocol/auth header.
+redelivery; the default retries on a later sweep, with an [opt-in same-heartbeat retry](settings.md#same-heartbeat-retry). No incoming header can replace any protocol/auth header.
 
 Only status **202** with `x-tick-invocation-id` exactly matching the request is
 an ACK. Generic 200, another status, absent/empty/mismatched ID, and an ACK arriving

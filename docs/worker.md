@@ -7,7 +7,7 @@ Register the body schema under the exact ID `tick.Invocation` in the application
 ```ts
 import { readTickSlot } from '@pulse-compute/fastly-tick/worker'
 
-app.post('/__tick', async (ctx) => {
+app.post('/__tick/run', async (ctx) => {
   const slot = await readTickSlot(ctx, 'uptime', 'UPTIME_TICK_TOKEN')
   if (slot === -1) return ctx.text('rejected', { status: 401 })
   if (slot < 0) return ctx.text('invalid invocation', { status: 400 })
