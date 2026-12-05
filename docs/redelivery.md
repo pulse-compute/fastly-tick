@@ -1,8 +1,7 @@
 # FT-05 — bounded redelivery and crash recovery
 
 FT-05 completes the delivery transitions on top of the [registry and slot
-contract](registry.md). Dispatch remains compiled off pending deployed
-qualification with the pinned Pulse packages.
+contract](registry.md). Dispatch defaults off in both build profiles.
 The default app can prepare records but does not consume retry attempts or
 resolve worker credentials. The enabled test variant executes the real emitted
 Wasm; no production gate or provider code is patched.
@@ -27,8 +26,8 @@ The pre-send fence requires enough time for the entire ACK budget within both
 the attempt's in-flight deadline and the request work budget. Slow claims,
 missing credentials or process termination can consume an attempt without a
 send; that is deliberate conservative accounting. Elapsed fences cannot cancel
-the provider's fixed KV wait. Beta.8 enforces the fetch deadline and exposes
-recoverable errors; live smoke remains deferred.
+the provider's fixed KV wait. The pinned provider enforces the fetch deadline and exposes
+recoverable errors.
 
 ## Outcomes and recovery
 
@@ -70,7 +69,7 @@ aligned timestamp. Exhausted and expired windows do not block newer slots.
 `npm run test:redelivery` executes the receiver and independent worker Wasm
 against injected Fastly ABIs and a shared conditional KV authority. The lost-ACK
 case has the worker persist acceptance, then injects a transport failure before
-Tick receives the ACK. Beta.8 returns a healthy unacknowledged response with a
+Tick receives the ACK. The pinned provider returns a healthy unacknowledged response with a
 transport error marker; the next heartbeat recovers the pending record and sends the
 same ID with attempt two. The worker ACKs the duplicate receipt, Tick records
 `acked`, and a later heartbeat sends nothing for that slot.
@@ -83,11 +82,7 @@ later heartbeats send nothing, the record converges to `acked`, and the next slo
 records no drop. The injected limiter is stricter than Fastly's one-second window
 and is not a measurement of deployed throttling.
 
-This proves bounded delivery-state and healthy transport-error recovery through
-injected Native ABIs. It does not prove live KV arbitration or a deployed lost-ACK
-gate; strict HTTP qualification remains separate. Known
-Viceroy KV/CAS discrepancies remain documented and nonblocking; logging and live
-cadence retain their existing deferrals.
+For observed deployed loss and delay recovery, see the [hosted five-second trial](https://github.com/pulse-compute/fastly-tick/pull/27). The frequency of throttled settlement in production remains unmeasured.
 
 Other focused cases cover both retry fences, attempt ceilings, crash boundaries,
 unknown claim/settlement outcomes, stale concurrent contenders, late ACKs, older

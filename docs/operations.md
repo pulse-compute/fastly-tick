@@ -3,8 +3,7 @@
 The application exposes bounded HTTP observations and a protected current-state
 view. The injected host checks structured events after registry reads, including ACK
 metrics and secret exclusion. The strict Viceroy HTTP test checks real stdout.
-FT-06's deployed acceptance gates remain open, and dispatch stays compiled off
-pending live qualification.
+Dispatch defaults off. The [hosted qualification](https://github.com/pulse-compute/fastly-tick/pull/27) exercised a dispatch-enabled five-second build.
 
 ## Current state without triggering work
 
@@ -73,7 +72,7 @@ with only `receiver` and a `timeout` or `transport` reason. They return healthy
 without an outcome summary because partial counters are unknown. The summarizer
 ignores these warnings; arrival/outcome differences must not be filled with zeros.
 
-Beta.8 repairs [Pulse #254](https://github.com/pulse-compute/pulse/issues/254):
+The pinned release includes the fix for [Pulse #254](https://github.com/pulse-compute/pulse/issues/254):
 registry key `id` no longer corrupts unrelated structured metric keys. Tests
 inspect actual guest log writes before the injected host's separate trace
 redaction; a permissive injected sink is not proof of platform delivery.
@@ -116,7 +115,7 @@ probes arrived. Merged arrivals do not establish per-site cadence or PoP coverag
 
 ## Bounded summaries
 
-After stdio delivery is repaired and checked on the deployed receiver, stop a
+After checking stdout delivery on the deployed receiver, stop a
 short log-tail session and summarize it:
 
 ```sh
@@ -158,7 +157,7 @@ the 5,000ms upstream timeout. Authentication now enters elapsed fences: a slow
 probe secret lookup stops before any KV. Late work stops another candidate.
 These fences cannot interrupt fixed KV waits. The injected-ABI acceptance
 checks healthy fetch timeout/transport recovery and header deadlines; a universal
-response deadline and deployed recovery remain unproven. Strict HTTP
+response deadline under slow KV remains unproven. Strict HTTP
 qualification retains its assertions and remains separate from the normal gate.
 
 | Gate | Current result |
@@ -166,21 +165,15 @@ qualification retains its assertions and remains separate from the normal gate.
 | Genuine Native build/report and focused state transitions | Locally verified; report identifies actual artifact/configuration |
 | Protected status and bounded observations | Verified through emitted Wasm; Native HTTP checked separately |
 | Usable post-KV structured log shape | Verified through actual guest writes |
-| Native stdio delivery / production log-tail | Viceroy stdout verified with rc.1. Hosted log-tail pending |
-| Trusted receiver PoP / filtering | Deferred; all-PoP mode |
-| Live trigger arrivals, warm-up, coverage and redeploy | Deferred; no deployed cadence claim |
-| Live conditional-write arbitration and overlapping probes | Deferred; known Viceroy discrepancies remain nonblocking |
-| Live service-to-service ACK and deliberately lost ACK → retry | Deferred; synthetic two-module recovery is verified |
-| Slow/unavailable worker within health-check budget | Injected fetch recovery verified; deployed qualification and slow-KV bound pending |
+| Native stdio delivery / production log-tail | rc.1 Viceroy stdout and a bounded hosted log-tail sample |
+| Trigger arrivals and redeploy | 107 tagged arrivals in three minutes after warming two ingress locations. Newer acknowledged slots after receiver and trigger redeploys. |
+| Executing site and idle continuity | All-PoP admission. Per-site execution, per-site cadence and multi-day idle continuity remain unqualified. |
+| Conditional-write contention | Eight overlapping hosted requests produced one admission, one send and one ACK. Cross-site execution identity unavailable. |
+| Worker ACK and retry | Withheld ACK ID and delayed first ACK exercised later-sweep and same-heartbeat retry. 27 observed ACKs with 595 ms p95 in the hosted window. |
+| Bounded repair | On a deliberate delivery stall, one journaled refresh, duplicate suppression after restart and a newer durably accepted slot. |
+| Timing under failure | Injected transport recovery and bounded hosted delay cases. An in-progress KV call can exceed the response reserve. |
 
-For the eventual bounded live run, use the setup in [trigger](trigger.md) and
-[dispatch](dispatch.md). Identify receiver/worker service versions, trigger
-version, report SHA-256, bindings, intervals and timeout settings; record the
-observation range and coverage. Exercise exact ACK, lost ACK/retry, overlapping
-probes, receiver redeploy, rejection and a slow/unavailable worker. Keep a concise
-passed/pending result with sample counts and actual timings, then discard raw
-logs. No deployment, credential provisioning, polling scheduler, evidence archive,
-dashboard platform or worker completion tracking is introduced by FT-06.
+The [hosted results](https://github.com/pulse-compute/fastly-tick/pull/27) describe one build and topology. The later [rotation and fallback ACK changes](https://github.com/pulse-compute/fastly-tick/pull/28) have emitted-Wasm regression coverage. Repeat the [routing and warm-up checks](trigger.md#verifying-the-flywheel) against the active version and record the build digest, timing profile and observation window.
 
 ## Worker delivery stall guard
 

@@ -1,6 +1,8 @@
 # Terraform setup
 
-Use `deploy/terraform/` to provision the current Fastly topology. Terraform owns
+This module provisions the standalone trigger and direct-worker topology. For the recommended production flywheel, see [VCL entry routing](trigger.md#recommended-production-routing). It requires an entry with both receiver and worker origins.
+
+Use `deploy/terraform/` for the standalone setup. Terraform owns
 service configuration, package uploads and activation in this workflow. The
 manual receiver deployment and `scripts/trigger.mjs` workflow remain alternatives;
 choose one owner for each service to avoid version drift.
@@ -117,8 +119,8 @@ self-registration API or put runtime contents under Terraform ownership.
 
 ## 3. Upload, review and activate the receiver
 
-If configuring a real worker origin, reconcile `worker_host` with both literal
-fetch URLs in `src/index.ts` and the backend mapping in `.pulse/config.ts` before
+If configuring a real worker origin, reconcile `worker_host` with all literal
+worker fetch URLs in `src/index.ts` and the backend mapping in `.pulse/config.ts` before
 building. Terraform does not rewrite compiled URLs. The current worker path is
 `/__tick/run`. Keep `dispatchEnabled = false` pending deployed qualification
 described in the README; provider behavior is covered by local ABI tests.
@@ -169,8 +171,7 @@ immediately even when activation is false.
 Send one ordinary request to the trigger from each available regional vantage
 point as described in [trigger warm-up](trigger.md#warm-up-and-redeploy-observations).
 A 404 for `/` can initialize the service at that site; it is not heartbeat proof.
-Do not introduce a polling loop. Live cadence, site coverage and redeploy behavior
-remain deferred until the later live smoke.
+Use the [observation procedure](operations.md#production-log-tail-and-report) to measure the active deployment after warm-up and redeploy.
 
 ## Existing resources and teardown
 

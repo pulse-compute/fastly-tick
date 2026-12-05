@@ -1,10 +1,6 @@
 # FT-02 — conditional sweep admission
 
-The initial admission implementation used Pulse `1.0.0-beta.8` Native KV. **Owner disposition, 2026-10-09:
-known Viceroy KV/CAS failures are documented and nonblocking. Live KV smoke
-testing is deferred; FT-02 completion and subsequent implementation may proceed.**
-This does not claim deployed arbitration is qualified. Logging and live heartbeat
-cadence are separately deferred by the owner.
+The receiver uses generation-conditional KV writes to arbitrate competing health checks. A [hosted five-second trial](https://github.com/pulse-compute/fastly-tick/pull/27) observed one admission, send and ACK across eight overlapping requests. Receiver execution locations were unavailable.
 
 ## State and control flow
 
@@ -14,7 +10,7 @@ versions and instances coordinating this scheduler must use the same store and
 key. The app owns **`fastly-tick-v1/sweep`**; do not share it with another writer,
 delete it between requests, or add a TTL.
 
-Its application value is `{ version: 1, nextSweepAtMs: <integer UTC ms> }`, wrapped
+Its minimum application value is `{ version: 1, nextSweepAtMs: <integer UTC ms> }`, wrapped
 in Pulse's conditional KV wire format by the provider. Leave the key absent on
 first use. Do not manually seed unwrapped JSON. The schema validates object and
 numeric types; the handler validates version, integer range, and due time.
@@ -29,12 +25,12 @@ Unknown/corrupt state skips without repair or overwrite.
 | Claim | Absent state uses `insertIfAbsent`; due state uses `compareAndSwap` with the exact opaque generation |
 | Confirm | Only `stored`, followed by a valid in-budget clock sample, reaches `admitted` |
 
-One heartbeat performs at most one versioned read and one conditional mutation.
+Sweep admission performs at most one versioned read and one conditional mutation.
 There is no immediate retry, unconditional `put`, lease renewal, or election.
 Each successful write sets `nextSweepAtMs = beforeClaimTime + resolutionMs`.
-The static settings near the top of the authenticated handler default to 15,000ms
-resolution and a 1,500ms elapsed-work fence; changes require a rebuild. Resolution
-below 15 seconds is rejected. A stale read may attempt a claim, but a stale
+The `standard` build uses a 15,000ms resolution. The `five-second` build
+uses 5,000ms. Both use a 1,500ms KV elapsed-time fence. Select the matching
+trigger and receiver [profile](settings.md) when building. A stale read may attempt a claim, but a stale
 generation must lose at the write authority. `conflict`, `not-stored`, and
 `unknown` never authorize work. Do not infer success by reading back an uncertain
 write: another request may have written it.
@@ -44,8 +40,8 @@ opportunity is lost; a later heartbeat can claim once the timestamp is due.
 An uncertain write can likewise have committed. Never clear or roll it back.
 This is best-effort admission, not exactly-once dispatch or an exclusion lease
 covering arbitrary work duration. Clock skew can change sweep spacing; stale
-reads and conflicts can delay progress. Future dispatch still needs bounded
-per-worker delivery claims.
+reads and conflicts can delay progress. A send also requires a separate
+[per-worker reservation](redelivery.md).
 
 ## Trusted PoP identity is deferred
 
@@ -89,7 +85,7 @@ health-check reserve is exhausted. Resolve and validate this before production
 relies on the current five-second health-check budget. No compiler/provider
 or generated-Wasm patch is included here.
 
-## Validation and deferred live smoke
+## Validation and hosted contention
 
 ```sh
 npm run verify
@@ -135,12 +131,7 @@ burst. Require one confirmed winner per due sweep; zero winners is inconclusive,
 not a passing race. Any duplicate winner stops dependent dispatch work. Do not
 use a caller-supplied location tag as evidence of where a request executed.
 
-No deployed trial was run during FT-02 implementation: no Fastly credentials or
-receiver deployment were available. Live KV smoke testing is a deferred follow-up,
-not a blocker for implementation or merge. The bounded healthy KV timeout remains
-a separate provider limitation to address before production relies on the current
-five-second health-check budget. Native log delivery and live heartbeat cadence
-remain deferred independently.
+The FT-02 implementation run above is historical. The later hosted overlap test is recorded in [the qualification results](https://github.com/pulse-compute/fastly-tick/pull/27). A universal bound for slow KV and independently verified cross-site contention remain open.
 
 FT-04 adds an optional bounded `nextWorkerIndex` to the version-one sweep value,
 and a later change adds an optional `rotation` counter (0–839) that is

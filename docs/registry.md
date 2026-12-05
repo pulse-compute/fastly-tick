@@ -1,14 +1,4 @@
-# FT-04 — bounded registry and UTC slots
-
-FT-04 implements selection and delivery records; [FT-05](redelivery.md) adds
-bounded redelivery and crash recovery. **Dispatch stays
-compiled off** pending deployed qualification. Beta.8's timeout, transport and
-missing-header fixes are covered by the normal injected-ABI gate. The shipped app prepares
-zero-attempt pending records, resolves no worker credentials, and sends nothing.
-An isolated enabled Native build tests the conditional send and ACK path.
-Same-slot redelivery and attempt exhaustion follow the FT-05 policy. Logging, live
-cadence, trusted PoP filtering, and live smoke retain their existing deferrals;
-known Viceroy KV/CAS failures remain nonblocking.
+# The default receiver prepares zero-attempt pending records. A dispatch-enabled build can reserve attempts and send to the compiled worker destination. The [settings](settings.md) select the build profile, and the [redelivery policy](redelivery.md) covers retry and exhaustion. See [operations](operations.md#integrated-proof-and-remaining-gates) for local and hosted evidence.
 
 ## Registry contract
 

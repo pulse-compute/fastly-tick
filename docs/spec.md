@@ -1,10 +1,10 @@
 # fastly-tick — v0.1 Specification
 
-**Status:** Proposed / implementation-ready scope, with explicit platform proof gates
+**Historical scope, October 2026.** This document records the original proposal and its proof gates. For deployed behavior, supported profiles and current evidence, start with the [production design](design.md).
 
 **Date:** 2026-10-09
 
-**Repository:** `pulse-compute/fastly-tick` (created; private)
+**Repository:** `pulse-compute/fastly-tick`
 
 **Execution target:** Pulse → Fastly Native Wasm (`target: native`), no JavaScript fallback
 
