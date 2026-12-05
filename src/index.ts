@@ -9,9 +9,12 @@ const app = new Pulse({ auto: true })
 // confirmed ACK in its own per-worker item when that happens. This record can
 // only suppress later sends of the same invocation; it never authorizes one.
 // It is written at most once per slot, and never over a newer slot's ACK.
-async function recordAck(ctx: PulseContext, key: string, runId: string, scheduledForMs: number): Promise<string> {
+async function recordAck(ctx: PulseContext, key: string, runId: string, scheduledForMs: number,
+                         readAtMs: number, deadlineMs: number): Promise<string> {
   const records = ctx.kv<Ack>('tick')
   const seen = await records.getVersioned(key)
+  const writeAt = await ctx.time.now()
+  if (writeAt.status !== 'ok' || writeAt.unixEpochMs < readAtMs || writeAt.unixEpochMs >= deadlineMs) return 'budget-exhausted'
   if (seen.status === 'not-found') {
     const inserted = await records.insertIfAbsent(key, { version: 1, runId, scheduledForMs })
     return inserted.status
@@ -481,7 +484,8 @@ app.get('/__tick/probe', async (ctx) => {
                               const beforeAckRecord = await ctx.time.now()
                               if (beforeAckRecord.status === 'ok' && beforeAckRecord.unixEpochMs >= afterAck.unixEpochMs &&
                                   beforeAckRecord.unixEpochMs - clock.unixEpochMs < requestWorkBudgetMs - 500) {
-                                const ackRecorded = await recordAck(ctx, ackKey, runId, scheduledForMs)
+                                const ackRecorded = await recordAck(ctx, ackKey, runId, scheduledForMs,
+                                  beforeAckRecord.unixEpochMs + 0, clock.unixEpochMs + requestWorkBudgetMs - 500)
                               }
                             }
                           }
@@ -692,7 +696,8 @@ app.get('/__tick/probe', async (ctx) => {
                               const beforeAckRecord = await ctx.time.now()
                               if (beforeAckRecord.status === 'ok' && beforeAckRecord.unixEpochMs >= afterAck.unixEpochMs &&
                                   beforeAckRecord.unixEpochMs - clock.unixEpochMs < requestWorkBudgetMs - 500) {
-                                const ackRecorded = await recordAck(ctx, ackKey, runId, scheduledForMs)
+                                const ackRecorded = await recordAck(ctx, ackKey, runId, scheduledForMs,
+                                  beforeAckRecord.unixEpochMs + 0, clock.unixEpochMs + requestWorkBudgetMs - 500)
                               }
                             }
                           }
@@ -953,9 +958,11 @@ app.error(async (error, ctx, next) => {
                     const ackRecords = ctx.kv<Ack>('tick')
                     const ackKey = 'fastly-tick-v1/ack/' + worker
                     const ackSeen = await ackRecords.getVersioned(ackKey)
-                    if (ackSeen.status === 'not-found') {
+                    const writeAt = await ctx.time.now()
+                    const canWrite = writeAt.status === 'ok' && writeAt.unixEpochMs >= ackTime.unixEpochMs && writeAt.unixEpochMs < deadline
+                    if (canWrite && ackSeen.status === 'not-found') {
                       await ackRecords.insertIfAbsent(ackKey, { version: 1, runId: claim.runId, scheduledForMs: claim.scheduledForMs })
-                    } else if (ackSeen.status === 'found') {
+                    } else if (canWrite && ackSeen.status === 'found') {
                       ctx.encodeJson(ackSeen.value, 'tick.Ack')
                       if (ackSeen.value.version === 1 && ackSeen.value.runId !== claim.runId &&
                           ackSeen.value.scheduledForMs < claim.scheduledForMs) {

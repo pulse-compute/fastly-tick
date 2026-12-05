@@ -170,3 +170,15 @@ test('retry ACK remains observable when its settlement is uncertain', () => {
     assert.equal(r.record.attempts, 2)
   }
 })
+
+test('timeout retry respects the remaining budget after the fallback ACK lookup', () => {
+  let writes = 0
+  const ackKey = 'fastly-tick-v1/ack/uptime'
+  const r = retry({ fault(stage, detail) {
+    if (stage === 'insert' && detail.key === deliveryKey('uptime') && ++writes === 3) return { kvError: 7 }
+    if (stage === 'lookup' && detail.key === ackKey) return { readyDelayMs: 3000 }
+  } })
+  assert.equal(r.result.headers['x-tick-dispatch'], 'acked')
+  assert.ok(r.result.calls.some(c => c.stage === 'lookup' && c.key === ackKey))
+  assert.ok(!r.result.calls.some(c => c.stage === 'insert' && c.key === ackKey))
+})

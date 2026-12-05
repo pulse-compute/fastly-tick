@@ -145,3 +145,16 @@ test('a pause after intent, a lost journal response, and a mismatched binding al
   await assert.rejects(guard(wrong.api, config, true, wrong.clock), /binding differs/)
   assert.deepEqual(wrong.calls, [])
 })
+
+test('only a matching fallback ACK for a newer attempted slot completes recovery', async () => {
+  for (const [slot, matches] of [[115000, false], [120000, true]]) {
+    const f = fixture()
+    f.set(receipt, JSON.stringify({ version: 1, slot: 60000, generation: '1' }))
+    f.set(deliveryKey, wire(delivery(120000)))
+    f.set('fastly-tick-v1/ack/sample', wire({ version: 1, runId: 'sample:slot:' + slot, scheduledForMs: slot }))
+    const result = await guard(f.api, config, true, f.clock)
+    assert.equal(result.status, matches ? 'recovered' : 'awaiting-ack')
+    assert.equal(JSON.parse(f.items.get(receipt).raw).ackedSlot, matches ? 120000 : undefined)
+    assert.ok(f.calls.every(call => call.key === receipt))
+  }
+})
