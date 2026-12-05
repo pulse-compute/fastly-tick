@@ -38,7 +38,7 @@ recoverable errors; live smoke remains deferred.
 | Rejection, wrong/missing ACK, or late response | CAS to `pending`, or `exhausted` after the last allowed attempt |
 | Crash before/after send or recoverable transport failure | Claimed pending record survives; another heartbeat may retry after both deadlines |
 | Last attempt crashes | After its in-flight deadline, a later heartbeat conditionally marks it exhausted without sending |
-| Unknown result-write outcome | The next versioned read determines whether ACK/exhaustion committed; an observed ACK is also kept in the ACK record, so only a failed ACK-record write can still lead to redelivery; no guessed success |
+| Unknown result-write outcome | The next versioned read determines whether ACK/exhaustion committed; the receiver attempts a separate ACK write while budget remains. A missing, stale or failed read can still lead to redelivery; no guessed success |
 | Pending attempt whose ACK is in the ACK record | Treated as `acked` after its in-flight deadline: no retry, exhaustion or drop; the current slot's record converges to `acked` |
 | Newer slot while old record remains pending | After its in-flight deadline, conditionally replace it with the current slot; do not backfill |
 

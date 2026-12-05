@@ -126,14 +126,20 @@ export async function guard(api, c, repair = false, clock = systemClock) {
   }
   const result = (status, row, extra = {}) => ({ status, environment: c.environment, storeId: c.storeId, worker: c.worker, ...evidence(row), ...extra })
   async function recovery(mark, row) {
-    if (mark && row.status === 'sample' && row.slot > mark.slot && row.deliveryStatus === 'acked' && mark.ackedSlot === undefined) {
-      if (repair && mark.gen) {
-        const { gen, ...value } = mark
-        const code = await api.put(journalKey, Buffer.from(JSON.stringify({ ...value, ackedSlot: row.slot })), gen)
-        if (code !== 200 && code !== 201 && code !== 204 && code !== 409 && code !== 412) throw Error('Journal update HTTP ' + code)
-      }
-      return result('recovered', row, { stuckSlot: mark.slot })
+    if (!mark || mark.ackedSlot !== undefined || row.status !== 'sample' || row.slot <= mark.slot) return
+    let ackSource = 'delivery'
+    if (row.deliveryStatus !== 'acked') {
+      if (row.deliveryStatus !== 'pending' || row.attempts === 0) return
+      const ack = decode(await api.get(prefix + 'ack/' + c.worker))
+      if (ack?.version !== 1 || ack.runId !== c.worker + ':slot:' + row.slot || ack.scheduledForMs !== row.slot) return
+      ackSource = 'ack-record'
     }
+    if (repair && mark.gen) {
+      const { gen, ...value } = mark
+      const code = await api.put(journalKey, Buffer.from(JSON.stringify({ ...value, ackedSlot: row.slot })), gen)
+      if (code !== 200 && code !== 201 && code !== 204 && code !== 409 && code !== 412) throw Error('Journal update HTTP ' + code)
+    }
+    return result('recovered', row, { stuckSlot: mark.slot, ackSource })
   }
   await api.checkBinding()
   const mark = await journal()

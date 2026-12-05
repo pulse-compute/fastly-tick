@@ -410,3 +410,20 @@ test('receiver termination on either side of ACK settlement preserves the worker
     assert.equal(workerState.stores.get('worker_state').size, 2)
   }
 })
+
+test('slow fallback ACK lookup cannot start a write past the request fence', () => {
+  const state = registryState()
+  const limit = perItemWriteLimit()
+  let clockMs = 60000
+  const result = heartbeat(state, clockMs, {
+    realtimeClock: () => ({ nanoseconds: BigInt(clockMs) * 1000000n }),
+    fault(stage, detail) {
+      if (stage === 'lookup' && detail.key === ackKey('uptime')) clockMs += 5000
+      return limit(stage, detail)
+    },
+  })
+  assert.equal(result.headers['x-tick-dispatch'], 'acked')
+  assert.equal(delivery(state).status, 'pending')
+  assert.ok(result.calls.some(c => c.stage === 'lookup' && c.key === ackKey('uptime')))
+  assert.ok(!result.calls.some(c => c.stage === 'insert' && c.key === ackKey('uptime')))
+})
