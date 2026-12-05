@@ -1,8 +1,10 @@
 import { defineSchemaRegistry, schema } from '@pulse-compute/pulse/schema'
 import type { ScalarRecord } from '@pulse-compute/pulse/schema'
 
-// Cursor is optional so the FT-02 sweep document can be upgraded in place.
-export interface Sweep { version: number; nextSweepAtMs: number; nextWorkerIndex?: number }
+// Cursor fields are optional so older sweep documents upgrade in place. `rotation`
+// counts modulo 840 (the LCM of registry sizes 1–8) and is authoritative when
+// present; `nextWorkerIndex` mirrors it modulo eight for older receivers.
+export interface Sweep { version: number; nextSweepAtMs: number; nextWorkerIndex?: number; rotation?: number }
 export interface Worker {
   id: string; enabled: boolean; everyMs: number; backend: string; path: string
   method: string; authSecretRef: string; ackTimeoutMs: number; maxAttempts: number

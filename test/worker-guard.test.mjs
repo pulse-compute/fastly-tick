@@ -22,11 +22,11 @@ function fixture() {
   }
   f.set = set
   set('fastly-tick-v1/workers', wire(registry))
-  set('fastly-tick-v1/sweep', wire({ version: 1, nextSweepAtMs: now + 5000 }))
+  set('fastly-tick-v1/sweep', wire({ version: 1, nextSweepAtMs: now + 5000, nextWorkerIndex: 2, rotation: 834 }))
   set(deliveryKey, wire(delivery(60000)))
   f.clock = { now: () => now, elapsed: () => now, async wait(ms) {
     now += ms
-    if (!f.flat) set('fastly-tick-v1/sweep', wire({ version: 1, nextSweepAtMs: now + 5000 }))
+    if (!f.flat) set('fastly-tick-v1/sweep', wire({ version: 1, nextSweepAtMs: now + 5000, nextWorkerIndex: 2, rotation: 834 }))
     f.onWait?.(now)
   } }
   f.api = management(config, 'fixture', async (url, options) => {

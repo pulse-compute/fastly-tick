@@ -113,13 +113,16 @@ app.get('/__tick/probe', async (ctx) => {
     if (value.version !== 1 || value.nextSweepAtMs < 0 ||
         value.nextSweepAtMs > 253402300799999 || value.nextSweepAtMs % 1 !== 0 ||
         (value.nextWorkerIndex !== undefined && (value.nextWorkerIndex < 0 ||
-         value.nextWorkerIndex > 7 || value.nextWorkerIndex % 1 !== 0))) {
+         value.nextWorkerIndex > 7 || value.nextWorkerIndex % 1 !== 0)) ||
+        (value.rotation !== undefined && (value.rotation < 0 ||
+         value.rotation > 839 || value.rotation % 1 !== 0))) {
       admission = 'invalid-state'
     } else if (clock.unixEpochMs < value.nextSweepAtMs) {
       admission = 'not-due'
     } else {
       due = true
-      if (value.nextWorkerIndex !== undefined) workerIndex = value.nextWorkerIndex
+      if (value.rotation !== undefined) workerIndex = value.rotation
+      else if (value.nextWorkerIndex !== undefined) workerIndex = value.nextWorkerIndex
     }
   }
 
@@ -138,7 +141,11 @@ app.get('/__tick/probe', async (ctx) => {
       admission = 'invalid-settings'
     } else {
       nextSweepAtMs = beforeClaim.unixEpochMs + resolutionMs
-      const candidate = { version: 1, nextSweepAtMs, nextWorkerIndex: (workerIndex + 1) % 8 }
+      // Advance by the two send positions per sweep. Counting modulo 840 keeps
+      // `rotation % count` advancing evenly for every registry size up to eight,
+      // so any ceil(count / 2) consecutive sweeps offer every worker a position.
+      const nextRotation = (workerIndex + 2) % 840
+      const candidate = { version: 1, nextSweepAtMs, nextWorkerIndex: nextRotation % 8, rotation: nextRotation }
       // A read only filters. The opaque storage generation arbitrates the write.
       // No unconditional writes, TTL, deletion, or retry within this heartbeat.
       if (seen.status === 'not-found') {
@@ -705,7 +712,9 @@ app.get('/__tick/status', async (ctx) => {
     if (sweep.value.version !== 1 || sweep.value.nextSweepAtMs < 0 ||
         sweep.value.nextSweepAtMs > 253402300799999 || sweep.value.nextSweepAtMs % 1 !== 0 ||
         (sweep.value.nextWorkerIndex !== undefined && (sweep.value.nextWorkerIndex < 0 ||
-         sweep.value.nextWorkerIndex > 7 || sweep.value.nextWorkerIndex % 1 !== 0))) sweepRead = 'invalid'
+         sweep.value.nextWorkerIndex > 7 || sweep.value.nextWorkerIndex % 1 !== 0)) ||
+        (sweep.value.rotation !== undefined && (sweep.value.rotation < 0 ||
+         sweep.value.rotation > 839 || sweep.value.rotation % 1 !== 0))) sweepRead = 'invalid'
     else nextSweepAtMs = sweep.value.nextSweepAtMs
   }
   let deliveryRead = 'not-requested'
