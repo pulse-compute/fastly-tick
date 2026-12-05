@@ -241,8 +241,8 @@ workaround for [Pulse #246](https://github.com/pulse-compute/pulse/issues/246)
 retains missing-header regressions in both local runners.
 
 `GET /__tick/status` uses the same auth and optionally `x-tick-worker-id: uptime`.
-It reads the sweep and at most one worker record without claiming, writing or
-sending. Probe headers expose per-request admission/send/ACK/budget observations.
+It reads the sweep and at most one worker's delivery and ACK records without
+claiming, writing or sending. Probe headers expose per-request admission/send/ACK/budget observations.
 `acked` is persisted acceptance, not completion; stale state is not liveness.
 [Operations](docs/operations.md) documents all fields and bounded summaries.
 

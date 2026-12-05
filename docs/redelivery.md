@@ -34,11 +34,12 @@ recoverable errors; live smoke remains deferred.
 
 | Event | Persisted behavior |
 | --- | --- |
-| Exact timely 202 with matching ID | CAS to `acked`; stop delivering that invocation |
+| Exact timely 202 with matching ID | CAS to `acked`; stop delivering that invocation. If that CAS does not land (for example throttled by the per-item write limit), also keep the ACK in `fastly-tick-v1/ack/<id>` |
 | Rejection, wrong/missing ACK, or late response | CAS to `pending`, or `exhausted` after the last allowed attempt |
 | Crash before/after send or recoverable transport failure | Claimed pending record survives; another heartbeat may retry after both deadlines |
 | Last attempt crashes | After its in-flight deadline, a later heartbeat conditionally marks it exhausted without sending |
-| Unknown result-write outcome | The next versioned read determines whether ACK/exhaustion committed; no guessed success |
+| Unknown result-write outcome | The next versioned read determines whether ACK/exhaustion committed; an observed ACK is also kept in the ACK record, so only a failed ACK-record write can still lead to redelivery; no guessed success |
+| Pending attempt whose ACK is in the ACK record | Treated as `acked` after its in-flight deadline: no retry, exhaustion or drop; the current slot's record converges to `acked` |
 | Newer slot while old record remains pending | After its in-flight deadline, conditionally replace it with the current slot; do not backfill |
 
 Result writes require the stored invocation, interval, attempt number, retry
@@ -73,6 +74,14 @@ Tick receives the ACK. Beta.8 returns a healthy unacknowledged response with a
 transport error marker; the next heartbeat recovers the pending record and sends the
 same ID with attempt two. The worker ACKs the duplicate receipt, Tick records
 `acked`, and a later heartbeat sends nothing for that slot.
+
+The per-item write limit is modeled by throttling (KV error 7) any repeat write
+to the same key within one heartbeat, and separately the same-heartbeat retry's
+third delivery write. Without the ACK record, every timely ACK then went out
+again until `maxAttempts` and ended `exhausted`. With it, the slot is sent once,
+later heartbeats send nothing, the record converges to `acked`, and the next slot
+records no drop. The injected limiter is stricter than Fastly's one-second window
+and is not a measurement of deployed throttling.
 
 This proves bounded delivery-state and healthy transport-error recovery through
 injected Native ABIs. It does not prove live KV arbitration or a deployed lost-ACK

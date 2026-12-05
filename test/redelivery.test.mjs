@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test, { after } from 'node:test'
 import { execute, authority, key, store, token } from './admission-fixture.mjs'
 import { enabledReceiver, worker, workerToken, workerUrl } from './dispatch-fixture.mjs'
-import { registryKey, deliveryKey, entry, registry, registryState, seed, delivery, record } from './registry-fixture.mjs'
+import { registryKey, deliveryKey, entry, registry, registryState, seed, delivery, record, ackKey, ackRecord, perItemWriteLimit } from './registry-fixture.mjs'
 
 const enabled = enabledReceiver()
 after(() => enabled.cleanup())
@@ -69,6 +69,62 @@ test('worker accepts, ACK is lost, later heartbeat redelivers same ID and stops 
   assert.equal(delivery(state).attempts, 2)
   assert.deepEqual(heartbeat(state, 90000, { receive: accept }).captured, [])
   assert.equal(workerState.stores.get('worker_state').size, 1)
+})
+
+// Fastly's one-write-per-second item limit throttles the settlement write that
+// follows a fast ACK. The ACK must survive in its own record instead of turning
+// every timely acceptance into redelivery and eventual exhaustion.
+test('a throttled ACK settlement is kept in the ACK record and never redelivered', () => {
+  const state = registryState()
+  const first = heartbeat(state, 60000, { fault: perItemWriteLimit() })
+  assert.equal(first.headers['x-tick-dispatch'], 'acked')
+  assert.equal(first.captured.length, 1)
+  assert.equal(delivery(state).status, 'pending')
+  assert.deepEqual(ackRecord(state), { version: 1, runId: id, scheduledForMs: 60000 })
+  for (const nowMs of [75000, 90000, 105000]) {
+    const later = heartbeat(state, nowMs, { fault: perItemWriteLimit() })
+    assert.deepEqual(later.captured, [])
+    assert.equal(later.headers['x-tick-exhausted'], '0')
+  }
+  // A later heartbeat converges the delivery record to the state an unthrottled settlement writes.
+  assert.deepEqual(delivery(state), record('uptime', { nextAttemptAtMs: 75000 }))
+  const fresh = heartbeat(state, 120000, { fault: perItemWriteLimit() })
+  assert.equal(requestHeaders(fresh.captured[0])['x-tick-invocation-id'], 'uptime:slot:120000')
+  assert.equal(fresh.headers['x-tick-dropped'], '0')
+  assert.deepEqual(ackRecord(state), { version: 1, runId: 'uptime:slot:120000', scheduledForMs: 120000 })
+})
+
+test('an ACK record also prevents a false drop when the next slot arrives first', () => {
+  const state = registryState()
+  heartbeat(state, 60000, { fault: perItemWriteLimit() })
+  assert.equal(delivery(state).status, 'pending')
+  const fresh = heartbeat(state, 120000)
+  assert.equal(requestHeaders(fresh.captured[0])['x-tick-invocation-id'], 'uptime:slot:120000')
+  assert.equal(fresh.headers['x-tick-dropped'], '0')
+  assert.equal(delivery(state).droppedScheduledForMs, -1)
+  assert.equal(delivery(state).status, 'acked')
+})
+
+test('the ACK record only suppresses sends: other slots, failures and corruption keep normal recovery', () => {
+  // An ACK for another slot never closes this one.
+  const other = seed(at(pending()), ackKey('uptime'), { version: 1, runId: 'uptime:slot:0', scheduledForMs: 0 })
+  assert.equal(requestHeaders(heartbeat(other, 75000).captured[0])['x-tick-attempt'], '2')
+  // An unreadable ACK record falls back to ordinary redelivery.
+  const failed = at(pending())
+  const retried = heartbeat(failed, 75000, { fault: (stage, detail) =>
+    stage === 'lookup' && detail.key === ackKey('uptime') ? { status: 1 } : undefined })
+  assert.equal(requestHeaders(retried.captured[0])['x-tick-attempt'], '2')
+  // A malformed ACK record fails closed without writes, like other persisted state.
+  const corrupt = seed(at(pending()), ackKey('uptime'), { version: 1, runId: 7 })
+  const before = corrupt.get(store, deliveryKey('uptime'))
+  const skipped = heartbeat(corrupt, 75000)
+  assert.deepEqual(skipped.captured, [])
+  assert.equal(skipped.headers['x-tick-registry'], 'invalid-delivery')
+  assert.equal(corrupt.get(store, deliveryKey('uptime')), before)
+  // A rejected or late send never writes an ACK record.
+  const rejected = registryState()
+  heartbeat(rejected, 60000, { response: 'reject', fault: perItemWriteLimit() })
+  assert.equal(ackRecord(rejected), undefined)
 })
 
 test('retry timestamp AND in-flight deadline each fence a second attempt', () => {
@@ -192,16 +248,23 @@ test('unknown retry claim cannot send whether or not the CAS actually committed'
 
 test('uncertain ACK persistence is resolved by the next read, without inventing acceptance', () => {
   for (const commit of [false, true]) {
-    const state = registryState()
-    let writes = 0
-    const first = heartbeat(state, 60000, { fault(stage, detail) {
-      if (stage === 'insert' && detail.key === deliveryKey('uptime') && ++writes === 2) return { status: 1, commit }
-    } })
-    assert.equal(first.headers['x-tick-dispatch'], 'acked')
-    assert.equal(delivery(state).status, commit ? 'acked' : 'pending')
-    const next = heartbeat(state, 75000)
-    assert.equal(next.captured.length, commit ? 0 : 1)
-    if (!commit) assert.equal(requestHeaders(next.captured[0])['x-tick-invocation-id'], id)
+    for (const ackRecordFails of [false, true]) {
+      const state = registryState()
+      let writes = 0
+      const first = heartbeat(state, 60000, { fault(stage, detail) {
+        if (stage === 'insert' && detail.key === deliveryKey('uptime') && ++writes === 2) return { status: 1, commit }
+        if (stage === 'insert' && detail.key === ackKey('uptime') && ackRecordFails) return { status: 1 }
+      } })
+      assert.equal(first.headers['x-tick-dispatch'], 'acked')
+      assert.equal(delivery(state).status, commit ? 'acked' : 'pending')
+      // The worker's ACK was real, so an uncommitted settlement falls back to the
+      // ACK record. Only when that write also fails does the slot go out again.
+      const resend = !commit && ackRecordFails
+      const next = heartbeat(state, 75000)
+      assert.equal(next.captured.length, resend ? 1 : 0)
+      if (resend) assert.equal(requestHeaders(next.captured[0])['x-tick-invocation-id'], id)
+      assert.equal(delivery(state).status, 'acked')
+    }
   }
 })
 

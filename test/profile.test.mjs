@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import test, { after } from 'node:test'
 import { authority, execute, token } from './admission-fixture.mjs'
 import { enabledReceiver, worker, workerToken, workerUrl } from './dispatch-fixture.mjs'
-import { delivery, deliveryKey, entry, registry, registryKey, registryState, seed } from './registry-fixture.mjs'
+import { ackRecord, delivery, deliveryKey, entry, registry, registryKey, registryState, seed } from './registry-fixture.mjs'
 
 const fast = enabledReceiver({ timingProfile: 'five-second' })
 const standard = enabledReceiver()
@@ -139,6 +139,23 @@ test('another delivery writer winning the second reservation prevents a retry se
   assert.equal(result.outboundRequests.length, 1)
   assert.equal(delivery(state).status, 'acked')
   assert.equal(delivery(state).attempts, 1)
+})
+
+test('a throttled retry settlement keeps its ACK, so the next slot records no drop', () => {
+  // The same-heartbeat retry writes the delivery key three times within seconds.
+  // Fastly's per-item write limit can throttle the last one (KV error 7).
+  let writes = 0
+  const r = retry({ fault(stage, detail) {
+    if (stage === 'insert' && detail.key === deliveryKey('uptime') && ++writes === 3) return { kvError: 7 }
+  } })
+  assert.equal(writes, 3)
+  assert.equal(r.result.headers['x-tick-dispatch'], 'acked')
+  assert.equal(r.record.status, 'pending')
+  assert.deepEqual(ackRecord(r.result.state), { version: 1, runId: 'uptime:slot:65000', scheduledForMs: 65000 })
+  const next = probe(fast.binary, r.result.state, 70000, { status: 202, headers: { 'x-tick-invocation-id': 'uptime:slot:70000' } })
+  assert.equal(next.headers['x-tick-dispatch'], 'acked')
+  assert.equal(next.headers['x-tick-dropped'], '0')
+  assert.equal(delivery(r.result.state).droppedScheduledForMs, -1)
 })
 
 test('retry ACK remains observable when its settlement is uncertain', () => {
