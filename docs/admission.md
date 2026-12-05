@@ -142,6 +142,8 @@ a separate provider limitation to address before production relies on the curren
 five-second health-check budget. Native log delivery and live heartbeat cadence
 remain deferred independently.
 
-FT-04 adds an optional bounded `nextWorkerIndex` to the version-one sweep value.
+FT-04 adds an optional bounded `nextWorkerIndex` to the version-one sweep value,
+and a later change adds an optional `rotation` counter (0–839) that is
+authoritative when present while `nextWorkerIndex` mirrors it modulo eight.
 Old values upgrade through their normal conditional claim. Registry scheduling
 begins only after confirmed admission; see [registry and slot policy](registry.md).

@@ -85,7 +85,8 @@ async function sample(api, c) {
   const w = r.workers.find(w => w.id === c.worker)
   if (!w?.enabled) return { status: w ? 'paused' : 'worker-missing' }
   assert.ok(s?.version === 1 && integer(s.nextSweepAtMs, 0, maxTime) &&
-    (s.nextWorkerIndex === undefined || integer(s.nextWorkerIndex, 0, 7)), 'Invalid sweep')
+    (s.nextWorkerIndex === undefined || integer(s.nextWorkerIndex, 0, 7)) &&
+    (s.rotation === undefined || integer(s.rotation, 0, 839)), 'Invalid sweep')
   assert.ok(d?.version === 1 && integer(d.everyMs, 5000, 86400000) && d.everyMs % 5000 === 0 &&
     integer(d.scheduledForMs, 0, maxTime) && d.scheduledForMs % d.everyMs === 0 &&
     d.runId === c.worker + ':slot:' + d.scheduledForMs && ['acked', 'pending', 'exhausted'].includes(d.status) &&

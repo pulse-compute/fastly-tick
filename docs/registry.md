@@ -64,18 +64,32 @@ partial registry repair, or overwrite of invalid state is attempted.
 
 ## Selection and identity
 
-Each confirmed sweep advances optional `Sweep.nextWorkerIndex` modulo eight.
-Old FT-02 sweep documents without that field start at zero and upgrade through
-their normal conditional claim; invalid cursors fail closed. A read cannot
-advance the cursor or authorize scheduling.
+Each confirmed sweep advances optional `Sweep.rotation` by **two**, the number of
+send positions per sweep, modulo 840. 840 is the least common multiple of every
+registry size from one to eight, so `rotation % count` advances evenly whatever
+the registry size, including across the wrap. The sweep also keeps
+`nextWorkerIndex = rotation % 8` so older receivers, which validate that field as
+0–7 and ignore unknown fields, keep working during a rollout or rollback. When
+`rotation` is absent, older documents seed it from `nextWorkerIndex` (or zero) and
+upgrade through their normal conditional claim. Invalid values of either field
+fail closed. A read cannot advance the cursor or authorize scheduling.
 
-Scan the entire bounded list in cyclic order from `nextWorkerIndex % count`,
-choosing up to **two enabled candidate positions**. Examine delivery state only
-for those candidates. Not-due, failed or in-flight candidates leave their position
-unused rather than scanning more KV records. With a stable registry and normal
-budgets, advancing by one gives every enabled position a turn within eight
-admitted sweeps, even when earlier entries stay enabled or not-due. Registry
-reordering changes rotation order; this is best-effort fairness, not a cadence SLA.
+Scan the entire bounded list in cyclic order from `rotation % count`, choosing up
+to **two enabled candidate positions**. Examine delivery state only for those
+candidates. Not-due, failed or in-flight candidates leave their position unused
+rather than scanning more KV records. With a stable, all-enabled registry and
+normal budgets, any `ceil(count / 2)` consecutive admitted sweeps give every
+worker a position. So when a slot holds at least that many admitted sweeps, each
+worker gets a send opportunity in every slot: for example eight 60-second workers
+need four 15-second sweeps per minute. Fewer sweeps than that, or more workers
+than two sends per sweep can cover, means some slots are skipped. Skipped slots
+write no record and are not counted as `dropped`. Registry reordering changes
+rotation order; this is best-effort fairness, not a cadence SLA.
+
+Earlier receivers advanced the cursor by one modulo eight. With adjacent
+candidate pairs that revisited each worker twice in a row and reached all eight
+positions only every eight sweeps, so with eight 60-second workers at 15-second
+resolution, six of them received only half their slots.
 
 For the heartbeat's initial UTC time `nowMs`:
 

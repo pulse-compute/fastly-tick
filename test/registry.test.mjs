@@ -109,11 +109,34 @@ test('two sends maximum, eight scans maximum, rotation gives later entries their
   assert.equal(first.headers['x-tick-workers-considered'], '8')
   assert.equal(delivery(state, 'w0').status, 'acked')
   assert.equal(delivery(state, 'w1').status, 'acked')
-  // Not-due candidates can leave a dispatch position unused; advance by one,
-  // rather than making later workers depend on earlier ones becoming disabled.
+  // Not-due candidates can leave a dispatch position unused; the rotation still
+  // advances by the two send positions, so later workers never wait on earlier ones.
   for (let i = 1; i < 8; i++) healthy(send(state, { nowMs: 100000 + i * 15000 }))
   for (let i = 0; i < 8; i++) assert.equal(delivery(state, 'w' + i).status, 'acked')
   assert.equal([...state.stores.get(store).keys()].filter(k => k.startsWith('fastly-tick-v1/delivery/')).length, 8)
+})
+
+// Each admitted sweep has two send positions. Rotation must hand every worker a
+// position in every slot whenever that capacity covers the registry, including
+// registry sizes that do not divide eight and slots that hold only a few sweeps.
+test('rotation reaches every worker in every slot whenever two sends per sweep cover the registry', () => {
+  for (const [count, spacingMs] of [[8, 15000], [7, 15000], [6, 20000], [5, 20000], [3, 30000]]) {
+    const workers = Array.from({ length: count }, (_, i) => entry('w' + i))
+    const state = registryState(registry(workers))
+    const sends = new Map()
+    for (let nowMs = 60000; nowMs < 360000; nowMs += spacingMs) {
+      const result = healthy(send(state, { nowMs }))
+      for (const request of result.outboundRequests) {
+        const runId = Object.fromEntries(request.headers)['x-tick-invocation-id']
+        sends.set(runId, (sends.get(runId) ?? 0) + 1)
+      }
+    }
+    for (let slot = 60000; slot < 360000; slot += 60000) {
+      for (const { id } of workers) {
+        assert.equal(sends.get(id + ':slot:' + slot), 1, `${count} workers, sweeps every ${spacingMs}ms: ${id} in slot ${slot}`)
+      }
+    }
+  }
 })
 
 test('enablement and interval edits preserve attempted identity and wait for a newer slot', () => {

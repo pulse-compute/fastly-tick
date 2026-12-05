@@ -83,7 +83,7 @@ test('emitted Wasm: all-PoP mode ignores untrusted location and kind headers', (
   ]) {
     const result = healthy(execute({ headers }), 'admitted')
     assert.equal(result.headers['x-tick-next-sweep-at-ms'], '115000')
-    assert.deepEqual(persisted(result.state), { version: 1, nextSweepAtMs: 115000, nextWorkerIndex: 1 })
+    assert.deepEqual(persisted(result.state), { version: 1, nextSweepAtMs: 115000, nextWorkerIndex: 2, rotation: 2 })
     assert.equal(stages(result, 'insert')[0].mode, 1)
   }
 })
@@ -114,6 +114,10 @@ test('emitted Wasm: invalid persisted schema and timestamps are not overwritten'
     { version: 1, nextSweepAtMs: 0, nextWorkerIndex: 8 },
     { version: 1, nextSweepAtMs: 0, nextWorkerIndex: 1.5 },
     { version: 1, nextSweepAtMs: 0, nextWorkerIndex: '0' },
+    { version: 1, nextSweepAtMs: 0, rotation: -1 },
+    { version: 1, nextSweepAtMs: 0, rotation: 840 },
+    { version: 1, nextSweepAtMs: 0, rotation: 2.5 },
+    { version: 1, nextSweepAtMs: 0, rotation: '0' },
     { version: '1', nextSweepAtMs: 0 },
     { version: 1 },
     { version: 1, nextSweepAtMs: '0' },
@@ -156,7 +160,7 @@ test('emitted Wasm: shared authority admits exactly one stale create contender',
     assert.equal(writes[0].condition, undefined)
     assert.equal(writes[0].mask, 0) // No TTL or generation mask for absent insert.
   })
-  assert.deepEqual(persisted(state), { version: 1, nextSweepAtMs: 115000, nextWorkerIndex: 1 })
+  assert.deepEqual(persisted(state), { version: 1, nextSweepAtMs: 115000, nextWorkerIndex: 2, rotation: 2 })
 })
 
 test('emitted Wasm: shared authority admits exactly one stale CAS contender', () => {
@@ -186,7 +190,7 @@ test('emitted Wasm: uncertain writes never admit even when the write committed',
   ]) {
     const result = healthy(execute({ fault }), 'unknown')
     assert.equal(stages(result, 'insert').length, 1)
-    assert.deepEqual(persisted(result.state), { version: 1, nextSweepAtMs: 115000, nextWorkerIndex: 1 })
+    assert.deepEqual(persisted(result.state), { version: 1, nextSweepAtMs: 115000, nextWorkerIndex: 2, rotation: 2 })
     healthy(execute({ state: result.state, nowMs: 100001 }), 'not-due')
   }
 })
@@ -202,7 +206,7 @@ test('emitted Wasm: elapsed KV budget fences prevent further work and late admis
   assert.equal(stages(slowRead, 'insert').length, 0)
   assert.equal(persisted(slowRead.state), undefined)
   const slowClaim = healthy(execute({ fault: stage => stage === 'insert' ? { readyDelayMs: 1500 } : undefined }), 'claimed-too-late')
-  assert.deepEqual(persisted(slowClaim.state), { version: 1, nextSweepAtMs: 115000, nextWorkerIndex: 1 })
+  assert.deepEqual(persisted(slowClaim.state), { version: 1, nextSweepAtMs: 115000, nextWorkerIndex: 2, rotation: 2 })
   const justWithin = healthy(execute({ fault: stage => stage === 'insert' ? { readyDelayMs: 1499 } : undefined }), 'admitted')
   assert.equal(justWithin.headers['x-tick-next-sweep-at-ms'], '115000')
   // These fixtures document the provider's 10s wait ceiling, not a claim that
@@ -235,10 +239,22 @@ test('emitted Wasm: crash after a claim preserves the slot until a later due hea
   assert.throws(() => execute({ state, fault: stage => {
     if (stage === 'insert_wait') throw new Error('fixture invocation terminated after commit')
   } }), /fixture invocation terminated after commit/)
-  assert.deepEqual(persisted(state), { version: 1, nextSweepAtMs: 115000, nextWorkerIndex: 1 })
+  assert.deepEqual(persisted(state), { version: 1, nextSweepAtMs: 115000, nextWorkerIndex: 2, rotation: 2 })
   healthy(execute({ state, nowMs: 114999 }), 'not-due')
   const next = healthy(execute({ state, nowMs: 115000 }), 'admitted')
   assert.equal(next.headers['x-tick-next-sweep-at-ms'], '130000')
-  assert.deepEqual(persisted(state), { version: 1, nextSweepAtMs: 130000, nextWorkerIndex: 2 })
+  assert.deepEqual(persisted(state), { version: 1, nextSweepAtMs: 130000, nextWorkerIndex: 4, rotation: 4 })
   assert.equal(stages(next, 'insert')[0].mask, 32)
+})
+
+test('emitted Wasm: the rotation counter upgrades older cursors and keeps a mirror older receivers accept', () => {
+  // Older sweeps carry only nextWorkerIndex (0–7). It seeds the counter, and the
+  // claim writes both fields: rotation is authoritative, the mirror stays in 0–7.
+  const legacy = authority({ version: 1, nextSweepAtMs: 100000, nextWorkerIndex: 7 })
+  healthy(execute({ state: legacy }), 'admitted')
+  assert.deepEqual(persisted(legacy), { version: 1, nextSweepAtMs: 115000, nextWorkerIndex: 1, rotation: 9 })
+  // The counter wraps at 840, a multiple of every registry size up to eight.
+  const wrapping = authority({ version: 1, nextSweepAtMs: 100000, nextWorkerIndex: 6, rotation: 838 })
+  healthy(execute({ state: wrapping }), 'admitted')
+  assert.deepEqual(persisted(wrapping), { version: 1, nextSweepAtMs: 115000, nextWorkerIndex: 0, rotation: 0 })
 })
