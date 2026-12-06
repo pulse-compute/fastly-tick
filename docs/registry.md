@@ -159,11 +159,12 @@ settlements land needs no ACK-record writes. There are two explicit delivery blo
 writes/fetches inside read loops; the scan itself is pure and literally capped at
 eight. No compiler/runtime/package is patched.
 
-Elapsed fences run before registry/delivery work and first-attempt writes, before
-send, and before ACK settlement writes. They preserve the existing 1,500ms KV
-fence and 4,000ms work fence with response headroom. They **cannot interrupt** the
-provider's fixed KV wait; live total-budget enforcement
-is still unproven.
+Admission and preparation for the first send use a 1,500 ms elapsed cutoff. After
+a worker fetch, the next candidate can use the remaining time in the same
+4,000 ms work budget. The receiver reserves the candidate's full ACK timeout
+plus 500 ms for settlement. For a 1,000 ms ACK timeout the cutoff is 2,500 ms
+from probe start. The receiver checks before the delivery read, fallback ACK
+lookup, reservation and send. An in-progress provider KV wait can cross a cutoff.
 
 Authenticated winner responses expose bounded counts via `x-tick-workers-considered`,
 `x-tick-workers-selected`, and `x-tick-sends`, plus `x-tick-registry`. These are

@@ -255,6 +255,49 @@ test('a recoverable first fetch leaves its lease pending and a funded peer can A
   }
 })
 
+// Advance the probe clock during the first ACK's delivery lookup, then optionally
+// during the peer's lookup or reservation. The peer has an 800 ms ACK allowance.
+function stackedProbe({ firstElapsed = 1600, expireAt, fallback = false } = {}) {
+  const state = registryState(registry([entry('a'), entry('b', { ackTimeoutMs: 800 })]))
+  if (fallback) {
+    seed(state, deliveryKey('b'), record('b', { status: 'pending', nextAttemptAtMs: 60000 }))
+    seed(state, ackKey('b'), { version: 1, runId: 'b:slot:60000', scheduledForMs: 60000 })
+  }
+  let now = 60000
+  let firstSent = false
+  return send(state, {
+    receive() { firstSent = true },
+    realtimeClock: () => ({ nanoseconds: BigInt(now) * 1000000n }),
+    fault(stage, detail) {
+      if (firstSent && detail.key === deliveryKey('a') && stage === 'lookup') now = 60000 + firstElapsed
+      if (detail.key === deliveryKey('b') && stage === expireAt) now = 62700
+    },
+  })
+}
+
+test('a stacked peer uses its ACK-specific cutoff measured from probe start', () => {
+  const funded = stackedProbe({ firstElapsed: 2699 })
+  assert.equal(outcome(funded).acks, 2)
+  for (const [options, read, reserved] of [
+    [{ firstElapsed: 2700 }, false, false],
+    [{ expireAt: 'lookup' }, true, false],
+    [{ expireAt: 'insert' }, true, true],
+  ]) {
+    const result = stackedProbe(options)
+    assert.equal(result.outboundRequests.length, 1)
+    const calls = result.calls.filter(call => call.key === deliveryKey('b'))
+    assert.equal(calls.some(call => call.stage === 'lookup'), read)
+    assert.equal(calls.some(call => call.stage === 'insert'), reserved)
+  }
+})
+
+test('a stacked peer consults its fallback ACK during the extra preparation time', () => {
+  const result = stackedProbe({ fallback: true })
+  assert.ok(result.calls.some(call => call.stage === 'lookup' && call.key === ackKey('b')))
+  assert.equal(result.outboundRequests.length, 1)
+  assert.equal(delivery(result.state, 'b').status, 'acked')
+})
+
 test('after a timeout a peer needs its full ACK budget before its slot expires', () => {
   const state = registryState(registry([entry('a'), entry('b')]))
   const result = send(state, { nowMs: 118500, fixture: { neverHeaders: true } })
