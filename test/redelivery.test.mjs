@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test, { after } from 'node:test'
+import { parseEvent, summarize } from '../scripts/observe.mjs'
 import { execute, authority, key, store, token } from './admission-fixture.mjs'
 import { enabledReceiver, worker, workerToken, workerUrl } from './dispatch-fixture.mjs'
 import { registryKey, deliveryKey, entry, registry, registryState, seed, delivery, record, ackKey, ackRecord, perItemWriteLimit } from './registry-fixture.mjs'
@@ -92,6 +93,24 @@ test('a throttled ACK settlement is kept in the ACK record and never redelivered
   assert.equal(requestHeaders(fresh.captured[0])['x-tick-invocation-id'], 'uptime:slot:120000')
   assert.equal(fresh.headers['x-tick-dropped'], '0')
   assert.deepEqual(ackRecord(state), { version: 1, runId: 'uptime:slot:120000', scheduledForMs: 120000 })
+})
+
+test('stdout separates settlement throttles, fallback results and later recovery matches', () => {
+  const state = registryState()
+  const logs = []
+  const opts = { onLogWrite: line => logs.push(line) }
+  heartbeat(state, 60000, { ...opts, fault: perItemWriteLimit() })
+  heartbeat(state, 75000, opts)
+  const metrics = summarize(logs.map(parseEvent).filter(Boolean), 'local').ackSettlement
+  assert.deepEqual(metrics, { primaryAttempts: 1, primaryStored: 0, primaryThrottled: 1,
+    primaryUnconfirmed: 0, fallbackAttempts: 1, fallbackStored: 1, fallbackAlreadyPresent: 0,
+    fallbackUnconfirmed: 0, recoveryMatches: 1 })
+  logs.length = 0
+  heartbeat(registryState(), 60000, opts)
+  const normal = summarize(logs.map(parseEvent).filter(Boolean), 'local').ackSettlement
+  assert.equal(normal.primaryStored, 1)
+  assert.equal(normal.primaryThrottled, 0)
+  assert.equal(normal.fallbackAttempts, 0)
 })
 
 test('an ACK record also prevents a false drop when the next slot arrives first', () => {

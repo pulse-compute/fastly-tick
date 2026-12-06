@@ -359,7 +359,10 @@ app.get('/__tick/probe', async (ctx) => {
                       if (ackRead.status === 'found') {
                         ctx.encodeJson(ackRead.value, 'tick.Ack')
                         if (ackRead.value.version === 1 && ackRead.value.runId === old.runId &&
-                            ackRead.value.scheduledForMs === old.scheduledForMs) observedStatus = 'acked'
+                            ackRead.value.scheduledForMs === old.scheduledForMs) {
+                          observedStatus = 'acked'
+                          ctx.log.info('{"FASTLYTICKSETTLE":"MATCH"}')
+                        }
                       }
                     }
                   }
@@ -493,13 +496,23 @@ app.get('/__tick/probe', async (ctx) => {
                                     const beforeSettle = await ctx.time.now()
                                     if (beforeSettle.status === 'ok' && beforeSettle.unixEpochMs >= afterAck.unixEpochMs &&
                                         beforeSettle.unixEpochMs - clock.unixEpochMs < requestWorkBudgetMs - 500) {
+                                      if (outcome === 'acked') ctx.log.info('{"FASTLYTICKSETTLE":"PRIMARYATTEMPT"}')
                                       const settled = await deliveries.compareAndSwap(deliveryKey, receipt.generation, {
                                         version: 1, runId, scheduledForMs, everyMs: item.everyMs, status: outcome,
                                         attempts: attemptNumber, nextAttemptAtMs: candidateDelivery.nextAttemptAtMs, inFlightUntilMs: 0,
                                         droppedScheduledForMs,
                                       })
                                       if (settled.status === 'stored' && outcome === 'exhausted') exhausted++
-                                      if (settled.status === 'stored' && outcome === 'acked') ackSettled = true
+                                      if (outcome === 'acked') {
+                                        if (settled.status === 'stored') {
+                                          ackSettled = true
+                                          ctx.log.info('{"FASTLYTICKSETTLE":"PRIMARYSTORED"}')
+                                        } else if (settled.status === 'not-stored' && settled.reason === 'throttled') {
+                                          ctx.log.info('{"FASTLYTICKSETTLE":"PRIMARYTHROTTLED"}')
+                                        } else {
+                                          ctx.log.info('{"FASTLYTICKSETTLE":"PRIMARYUNCONFIRMED"}')
+                                        }
+                                      }
                                       if (settled.status === 'stored' && outcome === 'pending' && item.sameHeartbeatRetry === true &&
                                           second === -1 && attemptNumber === 1) {
                                         retryFence = candidateDelivery.inFlightUntilMs
@@ -515,8 +528,12 @@ app.get('/__tick/probe', async (ctx) => {
                                 const beforeAckRecord = await ctx.time.now()
                                 if (beforeAckRecord.status === 'ok' && beforeAckRecord.unixEpochMs >= afterAck.unixEpochMs &&
                                     beforeAckRecord.unixEpochMs - clock.unixEpochMs < requestWorkBudgetMs - 500) {
+                                  ctx.log.info('{"FASTLYTICKSETTLE":"FALLBACKATTEMPT"}')
                                   const ackRecorded = await recordAck(ctx, ackKey, runId, scheduledForMs,
                                     beforeAckRecord.unixEpochMs + 0, clock.unixEpochMs + requestWorkBudgetMs - 500)
+                                  if (ackRecorded === 'stored') ctx.log.info('{"FASTLYTICKSETTLE":"FALLBACKSTORED"}')
+                                  else if (ackRecorded === 'present') ctx.log.info('{"FASTLYTICKSETTLE":"FALLBACKPRESENT"}')
+                                  else ctx.log.info('{"FASTLYTICKSETTLE":"FALLBACKUNCONFIRMED"}')
                                 }
                               }
                             }
@@ -589,7 +606,10 @@ app.get('/__tick/probe', async (ctx) => {
                       if (ackRead.status === 'found') {
                         ctx.encodeJson(ackRead.value, 'tick.Ack')
                         if (ackRead.value.version === 1 && ackRead.value.runId === old.runId &&
-                            ackRead.value.scheduledForMs === old.scheduledForMs) observedStatus = 'acked'
+                            ackRead.value.scheduledForMs === old.scheduledForMs) {
+                          observedStatus = 'acked'
+                          ctx.log.info('{"FASTLYTICKSETTLE":"MATCH"}')
+                        }
                       }
                     }
                   }
@@ -712,13 +732,23 @@ app.get('/__tick/probe', async (ctx) => {
                                     const beforeSettle = await ctx.time.now()
                                     if (beforeSettle.status === 'ok' && beforeSettle.unixEpochMs >= afterAck.unixEpochMs &&
                                         beforeSettle.unixEpochMs - clock.unixEpochMs < requestWorkBudgetMs - 500) {
+                                      if (outcome === 'acked') ctx.log.info('{"FASTLYTICKSETTLE":"PRIMARYATTEMPT"}')
                                       const settled = await deliveries.compareAndSwap(deliveryKey, receipt.generation, {
                                         version: 1, runId, scheduledForMs, everyMs: item.everyMs, status: outcome,
                                         attempts: attemptNumber, nextAttemptAtMs: candidateDelivery.nextAttemptAtMs, inFlightUntilMs: 0,
                                         droppedScheduledForMs,
                                       })
                                       if (settled.status === 'stored' && outcome === 'exhausted') exhausted++
-                                      if (settled.status === 'stored' && outcome === 'acked') ackSettled = true
+                                      if (outcome === 'acked') {
+                                        if (settled.status === 'stored') {
+                                          ackSettled = true
+                                          ctx.log.info('{"FASTLYTICKSETTLE":"PRIMARYSTORED"}')
+                                        } else if (settled.status === 'not-stored' && settled.reason === 'throttled') {
+                                          ctx.log.info('{"FASTLYTICKSETTLE":"PRIMARYTHROTTLED"}')
+                                        } else {
+                                          ctx.log.info('{"FASTLYTICKSETTLE":"PRIMARYUNCONFIRMED"}')
+                                        }
+                                      }
                                     }
                                   }
                                 }
@@ -727,8 +757,12 @@ app.get('/__tick/probe', async (ctx) => {
                                 const beforeAckRecord = await ctx.time.now()
                                 if (beforeAckRecord.status === 'ok' && beforeAckRecord.unixEpochMs >= afterAck.unixEpochMs &&
                                     beforeAckRecord.unixEpochMs - clock.unixEpochMs < requestWorkBudgetMs - 500) {
+                                  ctx.log.info('{"FASTLYTICKSETTLE":"FALLBACKATTEMPT"}')
                                   const ackRecorded = await recordAck(ctx, ackKey, runId, scheduledForMs,
                                     beforeAckRecord.unixEpochMs + 0, clock.unixEpochMs + requestWorkBudgetMs - 500)
+                                  if (ackRecorded === 'stored') ctx.log.info('{"FASTLYTICKSETTLE":"FALLBACKSTORED"}')
+                                  else if (ackRecorded === 'present') ctx.log.info('{"FASTLYTICKSETTLE":"FALLBACKPRESENT"}')
+                                  else ctx.log.info('{"FASTLYTICKSETTLE":"FALLBACKUNCONFIRMED"}')
                                 }
                               }
                             }
