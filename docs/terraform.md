@@ -119,8 +119,8 @@ self-registration API or put runtime contents under Terraform ownership.
 
 ## 3. Upload, review and activate the receiver
 
-If configuring a real worker origin, reconcile `worker_host` with all literal
-worker fetch URLs in `src/index.ts` and the backend mapping in `.pulse/config.ts` before
+If configuring a real worker origin, reconcile `worker_host` with the literal
+worker fetch URL in `src/index.ts` and the backend mapping in `.pulse/config.ts` before
 building. Terraform does not rewrite compiled URLs. The current worker path is
 `/__tick/run`. Keep `dispatchEnabled = false` pending deployed qualification
 described in the README; provider behavior is covered by local ABI tests.

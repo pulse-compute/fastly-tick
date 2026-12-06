@@ -65,7 +65,7 @@ upgrade through their normal conditional claim. Invalid values of either field
 fail closed. A read cannot advance the cursor or authorize scheduling.
 
 Scan the entire bounded list in cyclic order from `rotation % count`, choosing up
-to **two enabled candidate positions**. Examine delivery state only for those
+to **two enabled candidate positions**. Stride two starts at every index in an odd-sized registry. For even sizes, the receiver reverses the pair on alternate passes. This preserves pair coverage and lets a peer go first on a later pass when the budget repeatedly runs out after one send. Examine delivery state only for those
 candidates. Not-due, failed or in-flight candidates leave their position unused
 rather than scanning more KV records. With a stable, all-enabled registry and
 normal budgets, any `ceil(count / 2)` consecutive admitted sweeps give every
