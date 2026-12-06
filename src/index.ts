@@ -549,10 +549,13 @@ app.get('/__tick/probe', async (ctx) => {
           if (second >= 0) {
             const item = registry.workers[second]
             const recovering = retryFence >= 0 || dispatchError !== ''
+            // A stacked attempt shares the probe clock and leaves time for its ACK and settlement.
+            const sendCutoffMs = requestWorkBudgetMs - item.ackTimeoutMs - 500
+            const preparationCutoffMs = sends > 0 || recovering ? sendCutoffMs : kvBudgetMs
             const slotEnd = clock.unixEpochMs - clock.unixEpochMs % item.everyMs + item.everyMs
             const beforeRead = await ctx.time.now()
             if (beforeRead.status !== 'ok' || beforeRead.unixEpochMs < clock.unixEpochMs ||
-                beforeRead.unixEpochMs - clock.unixEpochMs >= (retryFence >= 0 ? requestWorkBudgetMs - item.ackTimeoutMs - 500 : kvBudgetMs) ||
+                beforeRead.unixEpochMs - clock.unixEpochMs >= preparationCutoffMs ||
                 (retryFence >= 0 && beforeRead.unixEpochMs < retryFence) ||
                 (recovering && beforeRead.unixEpochMs + item.ackTimeoutMs >= slotEnd)) registryStatus = 'budget-exhausted'
             else {
@@ -601,7 +604,7 @@ app.get('/__tick/probe', async (ctx) => {
                       old.inFlightUntilMs <= beforeRead.unixEpochMs) {
                     const beforeAckRead = await ctx.time.now()
                     if (beforeAckRead.status === 'ok' && beforeAckRead.unixEpochMs >= beforeRead.unixEpochMs &&
-                        beforeAckRead.unixEpochMs - clock.unixEpochMs < kvBudgetMs) {
+                        beforeAckRead.unixEpochMs - clock.unixEpochMs < preparationCutoffMs) {
                       const ackRead = await ackRecords.getVersioned(ackKey)
                       if (ackRead.status === 'found') {
                         ctx.encodeJson(ackRead.value, 'tick.Ack')
@@ -641,7 +644,7 @@ app.get('/__tick/probe', async (ctx) => {
               if (retryFence >= 0 ? retry : eligible || ready || retry || retire || promote) {
                 const beforeWrite = await ctx.time.now()
                 if (beforeWrite.status !== 'ok' || beforeWrite.unixEpochMs < beforeRead.unixEpochMs ||
-                    beforeWrite.unixEpochMs - clock.unixEpochMs >= (retryFence >= 0 ? requestWorkBudgetMs - item.ackTimeoutMs - 500 : kvBudgetMs) ||
+                    beforeWrite.unixEpochMs - clock.unixEpochMs >= preparationCutoffMs ||
                     (recovering && beforeWrite.unixEpochMs + item.ackTimeoutMs >= slotEnd)) registryStatus = 'budget-exhausted'
                 else if (scheduledForMs + item.everyMs > 253402300799999 ||
                          beforeWrite.unixEpochMs + resolutionMs > 253402300799999) registryStatus = 'invalid-slot'
@@ -687,7 +690,7 @@ app.get('/__tick/probe', async (ctx) => {
                       else {
                         const beforeSend = await ctx.time.now()
                         if (beforeSend.status !== 'ok' || beforeSend.unixEpochMs < beforeWrite.unixEpochMs) dispatch = 'clock-unavailable'
-                        else if (beforeSend.unixEpochMs - clock.unixEpochMs >= requestWorkBudgetMs - item.ackTimeoutMs - 500 ||
+                        else if (beforeSend.unixEpochMs - clock.unixEpochMs >= sendCutoffMs ||
                                  beforeSend.unixEpochMs + item.ackTimeoutMs > candidateDelivery.inFlightUntilMs ||
                                  (recovering && beforeSend.unixEpochMs + item.ackTimeoutMs >= slotEnd)) dispatch = 'budget-exhausted'
                         else {
