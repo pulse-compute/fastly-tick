@@ -212,3 +212,32 @@ Repair rechecks the binding and observed records, reserves the stuck slot in `fa
 The command emits a JSON observation. Exit 2 flags a stall or a condition requiring follow-up. Exit 1 indicates an incomplete operation, including a transport failure with uncertain write outcome.
 
 [Fastly KV item API](https://www.fastly.com/documentation/reference/api/services/resources/kv-store-item/) · [Service resource links](https://www.fastly.com/documentation/reference/api/services/resource/)
+
+### Unattended recovery on a protected runner
+
+Run one supervised process per configured worker with the same reviewed configuration and journal used by the one-shot guard:
+
+```sh
+node scripts/worker-guard.mjs watch-repair deploy/guard.local.json
+```
+
+The first pass starts immediately. After each pass the process waits `windowMs` before starting another. Enable this mode only where the pinned dispatch-enabled service version and ordinary delivery keys have been verified. Size the observation window to see at least as many sweep advances as registry entries, allowing for missed admissions. Keep the runner's management credential outside Compute. On receiver version changes, update the pin and restart the process. Alert on `guard-incomplete`, repeated suppression or unconfirmed recovery. A restart retains the shared one-refresh-per-slot limit. Losing the runner suspends automatic repair while normal probe delivery continues.
+
+### Qualifying slot coverage
+
+Measure a cohort in which all enabled workers share a period and remain enabled throughout the window. Export the complete worker KV receipt key list as a JSON array (paginate to the end). Supply UTC epoch milliseconds for a half-open window and the exact roster, for example:
+
+```json
+{"startMs":1800000000000,"endMs":1800003600000,"everyMs":20000,"workers":["a","b","c","d","e","f","g","h"]}
+```
+
+```sh
+node scripts/qualify-slots.mjs window.json receipt-keys.json named-stdout < receiver-stdout.log
+node scripts/qualify-slots.mjs window.json receipt-keys.json managed-tail < receiver-tail.log
+```
+
+Use an isolated census with autonomous worker receipts only. Exclude manual controls and use plain receiver log lines from that same deployment and a single source per run. The census expects `receipt/<worker>:slot:<UTC ms>` keys by default. Set `receiptPrefix` to `fastly-tick-fixture/` for the shipped worker fixture. It counts each worker once per complete slot, including empty slots and workers absent for the entire window. Longest consecutive misses include startup and the trailing gap. Multiply missed slots by the configured period for the duration.
+
+Each admitted healthcheck emits `FASTLYTICKADMITTED` with its probe start time before registry and dispatch work. The report joins that marker and any completed admitted outcome on this timestamp, deduplicating repeated observations. Older receivers contribute through complete outcomes only. `bySendsObserved` counts sweeps with zero, one and two sends in that order. `unknownSends` counts observed admissions without a complete outcome. Manual probes are excluded. A sampled or interrupted log capture yields lower bounds even when the durable receipt census is complete.
+
+Eight workers at a 20-second cadence require four two-send sweeps per slot. The report also computes a lower bound from durable receipts. For example, seven distinct worker receipts prove at least four admitted sweeps even if the tail missed every marker. Each observed one-send or zero-send outcome reduces the possible deliveries from those sweeps. Compare both lower bounds with the required admissions, then compare known sends and receipts. An admission shortfall in sampled logs alone cannot establish a missed sweep. Compare the per-worker longest gaps alongside the aggregate coverage.

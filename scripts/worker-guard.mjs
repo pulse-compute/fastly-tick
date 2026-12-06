@@ -206,15 +206,36 @@ export async function guard(api, c, repair = false, clock = systemClock) {
   return result('recovery-unconfirmed', latest, { ...info, stuckSlot: row.slot })
 }
 
+// One pinned worker per process. An uncertain write is reconciled by guard's
+// durable journal on the next pass, including after a supervisor restart.
+export async function watchRepair(api, config, report, clock = systemClock, signal) {
+  while (!signal?.aborted) {
+    let observation
+    try {
+      observation = await guard(api, config, true, clock)
+    } catch {
+      // Transport errors can contain request details. Export only scope and status.
+      observation = { status: 'guard-incomplete', environment: config.environment, worker: config.worker }
+    }
+    report(observation)
+    if (!signal?.aborted) await clock.wait(config.windowMs)
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [mode, file] = process.argv.slice(2)
-    assert.ok(['observe', 'repair'].includes(mode) && file && process.argv.length === 4, 'Use worker-guard.mjs observe|repair CONFIG.json')
+    assert.ok(['observe', 'repair', 'watch-repair'].includes(mode) && file && process.argv.length === 4, 'Use worker-guard.mjs observe|repair|watch-repair CONFIG.json')
     const config = configuration(JSON.parse(readFileSync(file)))
-    const outcome = await guard(management(config, process.env.FASTLY_API_TOKEN), config, mode === 'repair')
-    console.log(JSON.stringify(outcome))
-    if (['delivery-stalled', 'clock-inactive', 'clock-regressed', 'repair-suppressed', 'recovery-unconfirmed',
-      'awaiting-ack', 'insufficient-sweeps', 'custom-item', 'generation-changed', 'record-missing', 'worker-missing'].includes(outcome.status)) process.exitCode = 2
+    const api = management(config, process.env.FASTLY_API_TOKEN)
+    if (mode === 'watch-repair') {
+      await watchRepair(api, config, observation => console.log(JSON.stringify(observation)))
+    } else {
+      const outcome = await guard(api, config, mode === 'repair')
+      console.log(JSON.stringify(outcome))
+      if (['delivery-stalled', 'clock-inactive', 'clock-regressed', 'repair-suppressed', 'recovery-unconfirmed',
+        'awaiting-ack', 'insufficient-sweeps', 'custom-item', 'generation-changed', 'record-missing', 'worker-missing'].includes(outcome.status)) process.exitCode = 2
+    }
   } catch (error) {
     console.error('Worker guard incomplete:', error.message)
     process.exitCode = 1

@@ -113,7 +113,7 @@ In the standard profile, each probe has a 4,000 ms work budget inside a 5,000 ms
 ### Operations stay read-only by default
 
 - `/__tick/status` reads the sweep and at most one worker's delivery and ACK records. It never reads the registry, claims, writes or sends, and it never echoes raw KV.
-- The [stall guard](docs/operations.md#worker-delivery-stall-guard) observes before it acts. Repair needs a confirmed stall, coordinates runners through one journal key, refreshes the stuck record with its verified generation, allows one repair per slot, and skips records with metadata or a TTL.
+- The [stall guard](docs/operations.md#worker-delivery-stall-guard) observes before it acts. Repair needs a confirmed stall, coordinates runners through one journal key, refreshes the stuck record with its verified generation, allows one repair per slot, and skips records with metadata or a TTL. A protected runner can use `watch-repair` for unattended recovery.
 
 ## Guarantees and limits
 
@@ -223,7 +223,7 @@ import { readTickSlot } from '@pulse-compute/fastly-tick/worker'
 | Retries, leases and outcomes | [redelivery.md](docs/redelivery.md) |
 | Dispatch qualification and combined acceptance | [dispatch.md](docs/dispatch.md) |
 | Timing profiles and worker settings | [settings.md](docs/settings.md) |
-| Status, logs, evidence and the stall guard | [operations.md](docs/operations.md) |
+| Status, logs, per-slot coverage and the stall guard | [operations.md](docs/operations.md) |
 | CI candidates, npm kit and publishing | [release.md](docs/release.md) |
 | Terraform module | [terraform.md](docs/terraform.md) |
 | Worker integration | [worker.md](docs/worker.md) |

@@ -192,3 +192,67 @@ test('timeout retry respects the remaining budget after the fallback ACK lookup'
   assert.ok(r.result.calls.some(c => c.stage === 'lookup' && c.key === ackKey))
   assert.ok(!r.result.calls.some(c => c.stage === 'insert' && c.key === ackKey))
 })
+
+test('the unattended guard recovers a repeatedly stale reservation and the worker persists a newer slot once', async () => {
+  const { watchRepair, configuration } = await import('../scripts/worker-guard.mjs')
+  const config = configuration({ environment: 'test', serviceId: 'ReceiverService123', version: 1,
+    storeId: 'TestStore123', worker: 'uptime', timingProfile: 'five-second', windowMs: 15000 })
+  const state = registryState(registry([fastWorker({ everyMs: 20000 })]))
+  const workerState = authority()
+  const key = deliveryKey('uptime')
+  const sent = []
+  let now = 40000, stale, refreshes = 0, conflicts = 0
+  function heartbeat(throttle = false) {
+    const fixture = {}
+    let writes = 0
+    const result = probe(fast.binary, state, now, fixture, {
+      fault(stage, detail) {
+        if (detail.key !== key) return
+        if (stage === 'lookup' && stale && !refreshes) return { observation: stale }
+        if (stage === 'insert' && throttle && ++writes === 2) return { kvError: 7 }
+      },
+      onOutboundRequest(request) {
+        sent.push(Object.fromEntries(request.headers)['x-tick-invocation-id'])
+        const reply = worker({ state: workerState, request: { method: request.method, path: '/__tick/run',
+          headers: request.headers, body: request.body } })
+        fixture.status = reply.response.status
+        fixture.headers = Object.fromEntries(reply.response.headers)
+      },
+    })
+    conflicts += result.logs.filter(l => l.message.includes('reservation=conflict')).length
+  }
+  heartbeat()
+  const old = state.get('tick_state', key)
+  now = 60000
+  heartbeat(true)
+  assert.equal(delivery(state).status, 'pending')
+  assert.equal(ackRecord(state).scheduledForMs, now)
+  stale = old
+  now = 120000
+  heartbeat()
+  const api = {
+    async checkBinding() {},
+    async get(k) {
+      const item = state.get('tick_state', k)
+      return item && { raw: item.wire, gen: String(item.generation) }
+    },
+    async put(k, raw, gen) {
+      const code = state.apply('tick_state', k, raw, gen === null ? 1 : 0, gen === null ? undefined : BigInt(gen))
+      if (code === 1 && k === key) refreshes++ // Model invalidation on the management refresh.
+      return code === 1 ? 200 : 412
+    },
+  }
+  const controller = new AbortController()
+  const observations = []
+  await watchRepair(api, config, report => { observations.push(report); controller.abort() }, {
+    now: () => now, elapsed: () => now, wait: async ms => { now += ms; heartbeat() },
+  }, controller.signal)
+  assert.equal(observations[0].status, 'recovered')
+  assert.equal(observations[0].slot, 140000)
+  assert.ok(conflicts >= 3)
+  assert.equal(refreshes, 1)
+  now += 5000
+  heartbeat()
+  assert.deepEqual(sent, [40000, 60000, 140000].map(t => 'uptime:slot:' + t))
+  assert.ok(workerState.get('worker_state', 'fastly-tick-fixture/uptime:slot:140000'))
+})

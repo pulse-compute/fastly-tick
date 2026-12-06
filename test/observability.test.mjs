@@ -384,3 +384,46 @@ test('a stale delivery reservation identifies each affected worker even when the
   assert.equal(result.headers['x-tick-admission'], 'admitted')
   assert.equal(result.outboundRequests.length, 0)
 })
+
+test('a healthcheck admission survives timeout and is absent on a losing or manual probe', () => {
+  const state = registryState()
+  const headers = { 'x-tick-probe-token': token, 'x-tick-probe-kind': 'healthcheck' }
+  const markers = options => {
+    const lines = []
+    const result = send(state, { headers, onLogWrite: line => lines.push(line), ...options })
+    return { result, admissions: lines.map(parseEvent).filter(e => e?.event === 'fastly_tick.admitted') }
+  }
+  const { result, admissions } = markers({ fixture: { neverHeaders: true } })
+  assert.equal(result.headers['x-tick-dispatch-error'], 'timeout')
+  assert.deepEqual(admissions.map(e => e.atMs), [60000])
+  assert.deepEqual(markers({}).admissions, [])
+  assert.deepEqual(markers({ nowMs: 120000, headers: { 'x-tick-probe-token': token } }).admissions, [])
+})
+
+test('complete-slot census separates sampled admissions, partial outcomes and worker gaps', async () => {
+  const { qualifySlots } = await import('../scripts/qualify-slots.mjs')
+  const config = { startMs: 119999, endMs: 200001, everyMs: 20000, workers: ['a', 'b', 'c'] }
+  const event = { ...outcome(send(registryState())), kind: 'healthcheck', atMs: 120000 }
+  const lines = [event, { FASTLYTICKADMITTED: 120000 }, event, { FASTLYTICKADMITTED: 139999 },
+    { ...event, atMs: 140000, kind: 'manual' }, { ...event, atMs: 160000 },
+    { FASTLYTICKADMITTED: 119999 }, { FASTLYTICKADMITTED: 200000 }].map(e => JSON.stringify(e))
+  const keys = ['receipt/a:slot:120000', 'receipt/a:slot:120000', 'receipt/b:slot:140000',
+    'receipt/b:slot:0', 'receipt/c:slot:200000', 'receipt/d:slot:180000']
+  const report = await qualifySlots(config, keys, lines, 'managed-tail')
+  assert.equal(report.completeSlots, 4)
+  assert.equal(report.totalReceipts, 2)
+  assert.equal(report.coverage, 2 / 12)
+  assert.deepEqual(report.slots.map(s => s.admittedObserved), [2, 0, 1, 0])
+  assert.deepEqual(report.slots.map(s => s.unknownSends), [1, 0, 0, 0])
+  assert.deepEqual(report.slots[0].bySendsObserved, [0, 1, 0])
+  assert.equal(report.slotsObservedWithRequiredSweeps, 1)
+  const sparse = await qualifySlots({ ...config, receiptPrefix: 'fastly-tick-fixture/' },
+    ['a', 'b', 'c'].map(w => 'fastly-tick-fixture/' + w + ':slot:120000'), [], 'managed-tail')
+  assert.equal(sparse.slotsObservedWithRequiredSweeps, 0)
+  assert.equal(sparse.slotsWithRequiredSweepsProven, 1)
+  const zeroSend = { ...event, sends: 0, acks: 0, ackLatencyOneMs: -1 }
+  const partial = await qualifySlots(config, ['receipt/a:slot:120000'], [JSON.stringify(zeroSend)], 'named-stdout')
+  assert.equal(partial.slots[0].minimumAdmissions, 2)
+  assert.deepEqual(Object.values(report.perWorker).map(w => w.longestMissedSlots), [3, 2, 4])
+  assert.equal((await qualifySlots({ ...config, endMs: 120001 }, [], [], 'named-stdout')).coverage, null)
+})
