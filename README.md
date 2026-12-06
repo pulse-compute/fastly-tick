@@ -1,143 +1,160 @@
 # fastly-tick
 
-Fastly Tick turns backend health checks into best-effort periodic worker invocations on Fastly. It is designed for production workers that can durably accept an invocation, deduplicate retries and resume from their own checkpoint.
+[![verify](https://github.com/pulse-compute/fastly-tick/actions/workflows/verify.yml/badge.svg)](https://github.com/pulse-compute/fastly-tick/actions/workflows/verify.yml)
 
-Start with the [production design](docs/design.md) for the architecture, CAS admission and delivery guarantees. The [recommended VCL routing pattern](docs/trigger.md#recommended-production-routing) shows how one entry sends health checks directly to the receiver and routes worker calls back through the trigger service. The default build prepares delivery records with outbound dispatch off. Choose the 15-second default or a five-second profile at build time. [Receiver settings](docs/settings.md)
+**Scheduled workers on Fastly, without a scheduler.** Fastly has no cron for Compute. Tick borrows one: a VCL backend health check supplies a steady heartbeat, and a small [Pulse](https://github.com/pulse-compute/pulse) Native Wasm receiver turns each heartbeat into, at most, a couple of carefully fenced worker invocations.
 
-## Build, test and retrieve a candidate
+It is built for workers that can wake up, durably accept an invocation, deduplicate a repeat and resume from their own checkpoint. Scheduling is best effort: approximate timing, no catch-up, and duplicates are possible. [Production design](docs/design.md)
 
-Use **Node 24.19.0** (CI version; Pulse also supports Node 22.14+ on 22.x).
-Pulse, CLI and Fastly provider are pinned to **1.0.0-rc.1** in the npm lockfile.
-No Fastly account, CLI or Viceroy is needed for the normal verification gate.
+## How it works
+
+```mermaid
+flowchart LR
+    OP(["Operator"])
+
+    subgraph ENTRY["VCL entry service · tick.example.com"]
+        HC["Backend health check<br/>every 15 s or 5 s"]
+        WARM["GET /__tick/warm<br/>synthetic 200"]
+        STATUSR["GET /__tick/status<br/>pass to receiver"]
+        RUN["POST /__tick/run<br/>pass to worker"]
+        DENY["Anything else<br/>local 404"]
+    end
+
+    subgraph RECEIVER["Receiver · Pulse Native Wasm on Compute"]
+        PROBE["GET /__tick/probe<br/>authenticate, admit, select,<br/>reserve, send, settle"]
+        STATUS["GET /__tick/status<br/>read-only snapshot"]
+    end
+
+    SECRETS[("Secret Store tick_secrets<br/>probe token, worker token")]
+    KV[("KV tick_state<br/>sweep, worker registry,<br/>delivery and ACK records")]
+
+    subgraph WORKER["Worker · Compute"]
+        W["POST /__tick/run<br/>readTickSlot, persist,<br/>202 + invocation ID"]
+        RECEIPTS[("Worker KV<br/>receipts")]
+    end
+
+    HC -- "probe token, direct receiver origin" --> PROBE
+    PROBE --> SECRETS
+    PROBE <-- "conditional writes only" --> KV
+    PROBE -- "bearer token + invocation ID" --> RUN
+    RUN --> W
+    W --> RECEIPTS
+    W -. "202 ACK on the same request" .-> PROBE
+    OP --> WARM
+    OP --> STATUSR --> STATUS
+    STATUS --> KV
+```
+
+1. **Heartbeat.** The entry service health-checks the receiver's direct origin every sweep interval. Every Fastly site that has initialized the service runs its own check, so many probes arrive per interval.
+2. **Admission.** Each authenticated probe reads the shared sweep record. Only a probe that wins a compare-and-swap on that record when it is due runs a sweep. The rest answer `200 healthy` and stop.
+3. **Selection and reservation.** The winning sweep takes up to two enabled workers from a rotating start in the registry. For each one whose latest UTC slot is due, it conditionally reserves a delivery record with a stable invocation ID, attempt number and lease.
+4. **Dispatch.** Only a confirmed reservation sends. The receiver POSTs to the entry, which passes the request to the fixed worker origin. The worker authenticates, persists, and answers `202` with the exact invocation ID.
+5. **Settlement.** The receiver conditionally records the ACK. A later sweep retries the same ID after the lease if no ACK arrived, up to the attempt limit.
+
+**The flywheel.** Worker calls go through the same entry service that owns the health check, so every dispatch is ordinary traffic that keeps the entry's sites initialized. After the first warm-up, the heartbeat sustains itself while workers are due. A quiet registry, disabled dispatch or a stopped sweep can still let it go idle, so warm-up and observation are part of operating it. [Routing and warm-up](docs/trigger.md#recommended-production-routing)
+
+## Hardening
+
+A health-check hack is only safe to run if every failure ends in "do nothing" instead of "do something twice, or somewhere else". Tick is built that way.
+
+### Authentication and secrets
+
+- **Dedicated probe token.** `/__tick/probe` and `/__tick/status` require `x-tick-probe-token`. A missing, wrong, empty or duplicated token is a `401`, and more than 64 header pairs are rejected. The token lookup is inside the elapsed-time fences, so a slow secret read stops before any KV work.
+- **Separate worker credential.** Workers get their own 32–256 character bearer token, distinct from the probe token. The worker helper `readTickSlot` checks it and validates the slot before the application does anything.
+- **No secrets in the repo.** The root `fastly.toml` carries only a public fixture token for local runs; only `dist/fastly.toml` is deployable. Live tokens come from the Secret Store. The entry VCL never injects credentials into client requests, and strips the probe token on the worker route and the worker `Authorization` header on the status route.
+
+### Destinations are compiled in
+
+- The worker URL and its backend are fixed at build time in `src/index.ts` and `.pulse/config.ts`. The KV registry chooses **which** worker IDs run and **how often**, never **where** a request goes. A tampered registry cannot add a destination, a dynamic backend, a method, a path or a header.
+- Dispatch ships **compiled off**. The default build prepares delivery records but never sends. Enabling it is a reviewed build setting, not a runtime flag.
+
+### State changes are conditional and fail closed
+
+- **Every write is insert-if-absent or compare-and-swap on an exact generation.** No unconditional writes, no TTLs, no deletes.
+- **Corrupt or unexpected state stops work instead of being repaired by a guess.** An invalid sweep, registry, delivery or ACK record ends the probe healthy, with no writes. Reading a plausible value after an uncertain write never authorizes a send.
+- **One sweep per interval across all sites.** Many sites can see the same due sweep; only one confirmed CAS wins. In a hosted test, eight overlapping requests produced one admission, one send and one ACK.
+
+### Delivery is bounded and idempotent
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "ACK record kept" as AckRecord
+    [*] --> Reserved: CAS reserves slot,<br/>stable ID, attempt, lease
+    Reserved --> Acked: timely 202 with<br/>matching ID
+    Reserved --> AckRecord: 202, but settlement<br/>not confirmed
+    AckRecord --> Acked: later sweep finds<br/>matching ACK record
+    Reserved --> Waiting: reject, late ACK,<br/>timeout, transport error
+    Waiting --> Reserved: lease and retry time passed,<br/>attempts left, same ID
+    Waiting --> Exhausted: attempt limit reached
+    Waiting --> Dropped: a newer UTC slot arrives
+    Acked --> [*]
+    Exhausted --> [*]
+    Dropped --> [*]
+```
+
+- **Same ID on every attempt.** Retries reuse `<worker>:slot:<UTC ms>`, so workers can deduplicate. At most three attempts, and only within the current slot.
+- **Only a precise ACK closes delivery.** A timely `202` echoing the exact `x-tick-invocation-id`. A generic `200`, a missing or mismatched ID, or a late reply does not.
+- **No backfill.** Only the latest UTC slot is eligible. Missed slots are never replayed in a burst; a pending attempt replaced by a newer slot is counted as `dropped`.
+- **Throttled settlements are recovered.** Fastly limits each KV item to about one write per second, and a fast ACK's settlement lands on the same key as its reservation. If the settlement isn't confirmed, the ACK is also recorded under `ack/<id>`. That record can only suppress a resend, never cause one.
+- **Fair rotation.** Each sweep advances the cursor by its two send positions, modulo 840 (the LCM of registry sizes 1–8). When the sweeps in a slot can cover the registry, every worker gets a position in every slot.
+- **Isolated failures.** A worker's timeout or transport error comes back as a value, not an exception, so the other candidate in the same sweep still runs if time remains.
+
+### Time is fenced
+
+In the standard profile, each probe has a 4,000 ms work budget inside a 5,000 ms health-check timeout. Admission and first-send preparation stop at 1,500 ms. A second send must leave its full ACK timeout plus 500 ms for settlement, and 1,000 ms is held back for the response. Fences stop **new** work; they cannot interrupt a KV call already in progress, so a hard upper bound under slow KV is still open. [Settings](docs/settings.md)
+
+### Builds are traceable
+
+- Native Wasm only, with no JavaScript fallback. The report step checks the module's host imports, Native identity and SHA-256 before writing provenance.
+- Every CI candidate carries the module, its digest, the build provenance, reports matched to the final bytes, and the commit with its dirty state.
+- CI never deploys. npm publishing is a manual workflow on `main` that publishes the same checked tarball, with npm trusted publishing once the package exists.
+
+### Operations stay read-only by default
+
+- `/__tick/status` reads the sweep and at most one worker's delivery and ACK records. It never reads the registry, claims, writes or sends, and it never echoes raw KV.
+- The [stall guard](docs/operations.md#worker-delivery-stall-guard) observes before it acts. Repair needs a confirmed stall, coordinates runners through one journal key, refreshes the stuck record with its verified generation, allows one repair per slot, and skips records with metadata or a TTL.
+
+## Guarantees and limits
+
+| Tick guarantees | Tick does not guarantee |
+| --- | --- |
+| At most one sweep per interval wins, across sites | That every slot is delivered |
+| No send without a confirmed reservation | Exactly-once delivery: lost ACKs can duplicate |
+| Retries reuse the same invocation ID | Timing: delivery is approximate, with no SLA |
+| Corrupt state stops work without writes | Worker completion: the worker owns it after the ACK |
+| Destinations cannot change at runtime | A hard response deadline under slow KV |
+
+What has been exercised live, on one five-second build: 107 tagged arrivals in three minutes after warming two locations; contention; lost, withheld and delayed ACKs; same-heartbeat and later-sweep retries (27 ACKs, 595 ms p95); receiver and trigger redeploys; and a guarded repair. Still open: multi-day idle continuity, per-site execution, the cost of your fan-out, and the slow-KV bound. [Evidence and remaining gates](docs/operations.md#integrated-proof-and-remaining-gates)
+
+## Quick start
+
+Use **Node 24.19.0** (Pulse also supports Node 22.14+). No Fastly account, CLI or Viceroy is needed to build and test.
 
 ```sh
 npm ci --ignore-scripts
 npm run verify
 ```
 
-`verify` runs `check` (package/lock metadata, types, trigger configuration/behavior and canonical app
-fixtures) before `verify:native` (receiver/worker builds, injected Fastly ABI
-fixtures and reports). The dispatch, registry, retry and operations suites share
-one freshly built enabled receiver, including combined provider acceptance;
-admission additionally builds its distinct
-fail-closed PoP variant. Standalone `test:dispatch`, `test:registry`,
-`test:redelivery` and `test:observability` commands still build their own variant.
-`.pulse/config.ts` explicitly selects Fastly **Native**, with no JS fallback.
+`verify` checks package metadata and types, builds the real Native receiver and worker, and runs the admission, dispatch, registry, redelivery and observability suites against the emitted Wasm through injected Fastly hostcalls. The same commands gate PRs and `main` in [CI](.github/workflows/verify.yml), followed by the npm tarball check.
 
-The single [CI workflow](.github/workflows/verify.yml) uses these same commands on
-PRs and main, followed by the npm tarball gate. It needs no deployment credentials and retains one successful
-candidate per run for **seven days**. Download it from that Actions run,
-unzip into an empty directory, and retain its `dist/` layout and lockfile. PR
-artifacts identify the tested merge commit; they are not automatically promoted.
-Access follows repository/Actions permissions. Regenerate expired candidates
-from the reviewed commit. The tarball is also included in the candidate;
-publication is a separate manual action.
+For local HTTP tests, install **Viceroy 0.21.1** and run `PULSE_VICEROY_BIN=/absolute/path/to/viceroy npm run test:native`. Strict KV and dispatch qualification live in [admission](docs/admission.md) and [dispatch](docs/dispatch.md).
 
-| Candidate file | Purpose |
+## Deploy
+
+**Infrastructure as code:** the [Terraform module](docs/terraform.md) provisions the receiver, its stores and a dedicated trigger as inactive drafts. **Manual:** follow the steps below. Either way, the shared-entry flywheel routes live in your own VCL; see [recommended routing](docs/trigger.md#recommended-production-routing).
+
+**1. Resources.** On the receiver service, link these names:
+
+| Resource | Link name and contents |
 | --- | --- |
-| `dist/bin/main.wasm`, `dist/bin/main.wasm.sha256` | Exact receiver module and SHA-256 |
-| `dist/fastly.toml` | Deployment manifest, without local fixture credentials |
-| `dist/pulse-build.json` | Native target, compiler and binding provenance |
-| `dist/report.json`, `dist/report.html` | Reports matched to final Wasm digest and bytes |
-| `dist/artifact.json`, `package-lock.json` | Commit/dirty state, Node/tool versions and seven distributed file hashes; pinned dependency graph |
-| `dist/pulse-compute-fastly-tick-<version>.tgz` | Validated npm application kit |
+| Secret Store | `tick_secrets`: `TICK_PROBE_TOKEN`, and `UPTIME_TICK_TOKEN` when dispatch is enabled |
+| KV Store | `tick_state`: registry, sweep, delivery and ACK records |
+| Static backend | `uptime`: the entry hostname, or the worker origin for direct dispatch, with Host override, TLS verification and short timeouts |
 
-`report` checks the actual module's host imports, Native identity and final report
-hash/size before writing these files. Run it after every build. An exported
-checkout has unknown Git identity; a dirty local tree is labeled dirty. Generated
-files are ignored and never committed. The worker and enabled-test artifacts are
-not included in the receiver candidate. These hashes tie files together; they
-are not a signature or proof of live behavior.
+**2. Destination and build.** Replace the placeholder `uptime.example.com` in `src/index.ts` and `.pulse/config.ts` with your entry hostname. Choose the standard or five-second profile and keep dispatch off until qualification passes. [Settings](docs/settings.md)
 
-For separate local HTTP proof, install **Viceroy 0.21.1** and run
-`PULSE_VICEROY_BIN=/absolute/path/to/viceroy npm run test:native` after verification.
-Missing Viceroy fails rather than skipping. Strict KV/dispatch qualification
-commands and their known failures remain in [admission](docs/admission.md) and
-[dispatch](docs/dispatch.md), outside the normal CI gate. For manual inspection,
-`fastly compute serve --file dist/bin/main.wasm` uses the root local fixture
-manifest and public fixture token; never deploy that manifest or credential.
-
-## Connect a worker
-
-Import `readTickSlot` from `@pulse-compute/fastly-tick/worker` in the worker’s route. It authenticates the request and validates the slot. The application owns durable acceptance and sends the matching ACK after persistence. [Worker integration and example](docs/worker.md)
-
-## npm package and manual publication
-
-**`@pulse-compute/fastly-tick`** packages the receiver source/configuration, focused
-tests, worker fixture source, setup examples, docs and the actual Native Wasm /
-digest / build provenance / JSON and HTML reports. Its allowlist excludes local
-settings, credentials, compiler caches, canonical intermediate builds and worker
-test binaries. The root `fastly.toml` remains a public-token local fixture;
-deploy only `dist/fastly.toml`. The Actions-only `dist/artifact.json` is not part
-of the npm kit because it references the repository lockfile layout.
-
-After `npm run verify`, run `npm run pack:release` to create and check the tarball.
-It ships the reviewed lockfile as `npm-shrinkwrap.json`. To work from the downloaded
-kit in an empty directory, extract it with `tar -xzf <tarball> --strip-components=1`,
-then run `npm ci --ignore-scripts` and `npm run verify`. Installing it into another
-project also makes its precompiled deployment files available under
-`node_modules/@pulse-compute/fastly-tick/dist/`. Dispatch and live proof retain the
-same restrictions as the source checkout.
-
-PR/main CI exposes the stable **`verify`** check, including metadata/lock agreement,
-Native fixtures/report identity and actual tarball contents/Wasm checks. Require
-`verify` and the independent **`terraform`** check in the main branch rule to
-enforce the merge gates. Repository rules are
-an administrator setting, separate from the workflow file.
-
-To publish, merge the version/name/lock changes first, then run **Publish npm
-application kit** from Actions on **main**. Enter the exact committed version
-(as recorded in `package.json`), choose `latest`, `beta` or `next`, and select npm access.
-Access defaults to **restricted**; selecting **public** exposes the kit contents
-regardless of repository visibility. Private scoped packages require an npm plan
-that supports them. Bump versions in a reviewed PR; the workflow never invents
-or rewrites a version, creates tags, or publishes on pushes. It validates/builds
-once and publishes that same checked tarball.
-
-Use the GitHub environment **`npm`**. For first-package bootstrap, choose `token`
-and configure a publish-capable **`NPM_TOKEN`** secret there. Once the package
-exists, configure its npm [trusted publisher](https://docs.npmjs.com/trusted-publishers/)
-as owner **`pulse-compute`**, repository **`fastly-tick`**, workflow **`publish.yml`**,
-environment **`npm`**, with direct publishing allowed; then choose `trusted`.
-The pinned Node version provides an OIDC-capable npm CLI. Eligible trusted publishes generate npm provenance automatically.
-
-## Receiver and worker setup
-
-For infrastructure as code, use the [Terraform setup](docs/terraform.md). It
-provisions the receiver, stores and dedicated VCL trigger as inactive drafts,
-with explicit package upload and staged activation instructions. Secret values
-and registry contents remain operator-managed. Choose Terraform or the manual
-deployment/trigger workflow below as the service owner.
-
-For deployment, install the [Fastly CLI](https://www.fastly.com/documentation/reference/tools/cli/)
-and use an account with Compute, KV and Secret Store access. Create a Compute
-receiver service and a receiver domain with TLS/DNS. On its deployment draft,
-provision resources and attach these **resource-link names**, which need not be
-the resources' display names:
-
-| Resource | Binding / required content |
-| --- | --- |
-| Receiver Secret Store | `tick_secrets`: strong dedicated `TICK_PROBE_TOKEN`; also `UPTIME_TICK_TOKEN` for enabled dispatch |
-| Receiver KV Store | `tick_state`: registry, conditional sweep and per-worker delivery state |
-| Receiver static backend | `uptime`: next-hop address (VCL entry or direct worker), Host override, TLS SNI/certificate name, verification enabled and short connect/first-byte timeouts |
-| Independent worker fixture, if used | Separate Compute service; `tick_worker_secrets` with the same worker token, and independent `worker_state` KV |
-
-The worker token must be 32–256 printable, non-whitespace ASCII characters and
-separate from the probe token. Bindings do not provision resources. Never use
-fixture tokens live. Supply account/probe credentials through your secret manager
-or environment; keep tokens out of git and debug output.
-
-The worker fetch URL in `src/index.ts` and its `.pulse/config.ts` binding
-use **`uptime.example.com` as a placeholder**. Replace the fetch URL and the binding
-with the entry hostname for the recommended topology, or the worker origin for direct dispatch. Keep
-`dispatchEnabled = false` until the strict qualification and deployed smoke pass;
-then select dispatch in the receiver build configuration and review the candidate.
-A registry cannot authorize a new destination or dynamic backend.
-
-Copy `deploy/registry.example.json` to ignored `deploy/registry.local.json` and
-edit the raw document. The example schedules `uptime` every 60,000ms with a
-1,000ms ACK budget and at most three attempts. Before uploading it, convert the
-raw document to Pulse's conditional KV wire envelope **once**:
+**3. Registry.** Copy `deploy/registry.example.json` to the ignored `deploy/registry.local.json`, edit it, then wrap it in Pulse's KV envelope once:
 
 ```sh
 node --input-type=module <<'JS'
@@ -149,131 +166,65 @@ writeFileSync(path, Buffer.from(encodeConditionalKvValue(JSON.parse(readFileSync
 JS
 ```
 
-Upload that file as the KV value at **`fastly-tick-v1/workers`** using Fastly's KV
-console or API. Plain JSON is not a valid Pulse KV wire value. Do not double-wrap
-an existing envelope. IDs must be unique lowercase ASCII letters/digits/`_`/`-`
-(1–32 characters). The registry accepts up to eight workers, periods in whole sweep
-intervals up to 86,400,000ms, ACK budgets of 1–1,000ms and 1–3 attempts. No custom headers.
-All entries currently select the same fixed POST `/__tick/run` destination and
-secret. See [registry](docs/registry.md) for invalid-state and rotation behavior.
+Upload the result as the value of `fastly-tick-v1/workers`. Up to eight workers, with lowercase IDs, periods that are whole multiples of the sweep interval (up to 24 hours), ACK timeouts of 1–1,000 ms and 1–3 attempts. [Registry](docs/registry.md)
 
-A worker must authenticate the dedicated bearer token, validate its owned ID /
-slot, and durably take responsibility **before** returning **202** with the exact
-`x-tick-invocation-id` received. Tick ignores the response body. A generic 200,
-missing/mismatched ID or late ACK does not close delivery. Workers own deduplication,
-work execution, retention, completion and failures after acceptance. The separate
-[worker fixture](fixtures/worker) only records receipts; it is not a background
-execution engine.
-
-After reviewing the candidate and configuring the receiver service, check
-`(cd dist/bin && sha256sum -c main.wasm.sha256)` and package the precompiled module
-from the deployment directory:
+**4. Package and deploy** the reviewed candidate:
 
 ```sh
+(cd dist/bin && sha256sum -c main.wasm.sha256)
 cd dist
 fastly compute pack --wasm-binary bin/main.wasm
 fastly compute deploy --service-id "$RECEIVER_SERVICE_ID" --package pkg/fastly-tick.tar.gz
 ```
 
-[Pack](https://www.fastly.com/documentation/reference/cli/compute/pack/) uses
-`dist/fastly.toml`; [deploy](https://www.fastly.com/documentation/reference/cli/compute/deploy/)
-is an explicit operator deployment/activation step, with `FASTLY_API_TOKEN` in the
-environment. Review bindings/domain on the target version and the package before
-activation. CI does not deploy. The fixture worker can be packaged separately
-from `fixtures/worker/dist` after `build:worker`, using its generated manifest.
-
-## Trigger, warm-up and budgets
-
-For the [production flywheel](docs/trigger.md#recommended-production-routing), configure the entry routes and both direct origins. For the standalone direct-worker setup, create a **separate dedicated CDN/VCL service** with a distinct trigger domain,
-default generated VCL and no unrelated backends. Copy `deploy/trigger.example.json`
-to ignored `deploy/trigger.local.json`; set both service IDs, an inactive unlocked
-trigger draft version and both hostnames. From the repository root:
+**5. Trigger.** Configure the health check on the entry's direct receiver backend, or use the standalone helper for a dedicated trigger service:
 
 ```sh
 node scripts/trigger.mjs plan deploy/trigger.local.json
-# With FASTLY_API_TOKEN and the receiver's TICK_PROBE_TOKEN supplied securely:
-node scripts/trigger.mjs apply deploy/trigger.local.json
+node scripts/trigger.mjs apply deploy/trigger.local.json   # validates a draft; never activates
 ```
 
-Apply checks the receiver's authenticated `200 healthy`, updates only
-`tick_probe` / `tick_receiver`, reads settings back and validates the draft. It
-never activates it. Review then activate through Fastly. The health-check header
-contains the same dedicated probe token in service configuration; protect that
-configuration and rotate it together with the receiver Secret Store value.
+**6. Warm up and watch.** After activation, request `/__tick/warm` on the entry from each region you can reach, then confirm the sweep keeps advancing and workers keep accepting newer slots. Repeat after every redeploy. [Verifying the flywheel](docs/trigger.md#verifying-the-flywheel)
 
-For receiver build commands, timing profiles and per-worker retry settings, see [receiver and worker settings](docs/settings.md).
+## Connect a worker
 
-| Timing | Shipped value |
-| --- | --- |
-| Health-check interval / upstream timeout | 15,000 / 5,000ms |
-| Sweep resolution / KV elapsed fence | 15,000 / 1,500ms |
-| Maximum sends / each ACK wait | 2 / at most 1,000ms |
-| Planned overhead / response reserve | 500 / 1,000ms |
-| Work fence | 4,000ms |
-
-The planned KV + ACK + overhead + reserve total must fit the upstream timeout.
-Elapsed fences stop new work, but **cannot interrupt** the provider's fixed KV
-wait. The pinned provider bounds individual fetches and exposes recoverable transport/timeout
-errors; slow KV still prevents a universal five-second response guarantee.
-These values are not a measured latency guarantee.
-
-After activation, send one ordinary request to the **trigger domain** from each
-available regional vantage. A 404 can initialize a site; it does not prove a
-heartbeat. One vantage does not warm every site. Observe a bounded idle window
-and repeat after redeploy; do not introduce a polling loop as the scheduler.
-[Trigger setup](docs/trigger.md) describes warm-up and the checks for each topology.
-
-## Status, semantics and remaining proof
-
-`GET /__tick/probe` requires `x-tick-probe-token`; missing, wrong, empty or
-duplicate tokens are rejected with 401. Header names are case-insensitive and
-at most 64 pairs are accepted. Success is `200 healthy`, no-store: health means
-probe acceptance, not a worker send or completed work. The normalized-list
-workaround for [Pulse #246](https://github.com/pulse-compute/pulse/issues/246)
-retains missing-header regressions in both local runners.
-
-`GET /__tick/status` uses the same auth and optionally `x-tick-worker-id: uptime`.
-It reads the sweep and at most one worker's delivery and ACK records without
-claiming, writing or sending. Probe headers expose per-request admission/send/ACK/budget observations.
-`acked` is persisted acceptance, not completion; stale state is not liveness.
-[Operations](docs/operations.md) documents all fields and bounded summaries.
-
-The receiver already uses `ctx.log.info` for `fastly_tick.probe` arrivals and
-`fastly_tick.outcome` summaries, plus a closed `ctx.log.warn` event for recoverable
-dispatch errors. After deploying the reviewed receiver, watch its stdout stream.
-
-```sh
-fastly log-tail --service-id "$RECEIVER_SERVICE_ID" --stream stdout --timestamps
+```ts
+import { readTickSlot } from '@pulse-compute/fastly-tick/worker'
 ```
 
-Confirm arrival and outcome events before relying on the stream. The
-[production observation procedure](docs/operations.md#production-log-tail-and-report)
-shows a short idle test and the existing JSON summarizer. Until delivery is
-qualified, `/__tick/status` provides read-only state; missing logs mean unknown.
+`readTickSlot` authenticates the bearer token and validates the slot. Your route then durably records the invocation, deduplicating by ID, and returns `202` with the same `x-tick-invocation-id`, only **after** it has persisted. Tick ignores the body. Execution, retention and completion belong to the worker. [Worker contract](docs/worker.md) · [Example worker](fixtures/worker)
 
-| Symptom | Check |
+## Operate
+
+- **Status:** `GET /__tick/status` with `x-tick-probe-token`, optionally `x-tick-worker-id`. It reports the build profile, dispatch switch, budgets, sweep, and one worker's delivery state.
+- **Logs:** the receiver writes `fastly_tick.probe`, `fastly_tick.outcome` and dispatch events to stdout. Tail them with `fastly log-tail --service-id "$RECEIVER_SERVICE_ID" --stream stdout --timestamps` and summarize with `scripts/observe.mjs`. [Log procedure](docs/operations.md#production-log-tail-and-report)
+- **Liveness** means both an advancing sweep and newer accepted worker slots. A healthy probe or one old ACK proves neither.
+
+| Symptom | First check |
 | --- | --- |
-| 401 | Resource link, nonempty matching probe secret and duplicate/header count |
-| Healthy but no sends | Shipped dispatch gate; then admission, registry, due slot, credential and remaining budget |
-| Read failure / invalid state | KV binding, conditional envelope and schema; do not overwrite state as a guessed repair |
-| Empty 200, late ACK or hanging failure | Check deployed package/version, exact ACK contract and strict HTTP qualification; slow KV still has a separate budget gap |
-| Missing or rejected logs | Check receiver stdout with the strict Viceroy log test, then verify hosted log-tail. HTTP status and response headers expose the same probe counters |
+| `401` | Resource link, matching non-empty probe secret, duplicate headers |
+| Healthy, but no sends | Dispatch build setting, then admission, registry, due slot, credential and budget |
+| Read failure or invalid state | KV binding, envelope and schema. Do not overwrite state as a guess |
+| Sweep stops advancing | Routing and warm-up |
+| Sweep advances, one worker stuck | Its registry entry, attempts and lease, then the [stall guard](docs/operations.md#worker-delivery-stall-guard) |
 
-Scheduling is **best effort**, approximate and without catch-up. Only the latest
-UTC slot is considered; missed slots are dropped. Lost ACKs may redeliver the
-same logical ID on later heartbeats, bounded by deadlines and attempts. Delivery
-is at-least-once in character (duplicates possible), with no guarantee every
-slot is delivered and no exactly-once or timing SLA. All PoPs currently participate;
-trusted executing-PoP selection is deferred. Tick owns acceptance tracking,
-not worker completion.
+## npm package
 
-The [hosted qualification](https://github.com/pulse-compute/fastly-tick/pull/27) recorded live contention, ACK recovery and newer accepted slots after redeploy. The [operational evidence](docs/operations.md#integrated-proof-and-remaining-gates) describes the observed window and remaining limits. The [original specification](docs/spec.md) records the v0.1 scope.
+`@pulse-compute/fastly-tick` ships the receiver source and configuration, the precompiled Native module with its digest, provenance and reports, the worker helper, examples and docs. Local settings, credentials and test binaries are excluded. Build it with `npm run pack:release` after `verify`. Publishing is a manual Actions workflow on `main`. [Candidates and release](docs/release.md)
 
-## Integrated candidate acceptance
+## Documentation
 
-Step 6 combines the Fastly provider fixes with the strict application dispatch
-fixture using local Pulse package tarballs. Run `npm run test:combined-acceptance
--- --packages /absolute/path/pulse-release-manifest.json --out /fresh/results`
-with `PULSE_VICEROY_BIN` set. See [combined acceptance](docs/dispatch.md#combined-acceptance-for-the-integrated-provider-fixes)
-for prerequisites, evidence, and remaining live gates. This opt-in application
-check does not publish Pulse or enable shipping dispatch.
+| Topic | Doc |
+| --- | --- |
+| Architecture and delivery guarantees | [design.md](docs/design.md) |
+| Routing, warm-up and the flywheel | [trigger.md](docs/trigger.md) |
+| Sweep admission and CAS | [admission.md](docs/admission.md) |
+| Registry, rotation and ACK records | [registry.md](docs/registry.md) |
+| Retries, leases and outcomes | [redelivery.md](docs/redelivery.md) |
+| Dispatch qualification and combined acceptance | [dispatch.md](docs/dispatch.md) |
+| Timing profiles and worker settings | [settings.md](docs/settings.md) |
+| Status, logs, evidence and the stall guard | [operations.md](docs/operations.md) |
+| CI candidates, npm kit and publishing | [release.md](docs/release.md) |
+| Terraform module | [terraform.md](docs/terraform.md) |
+| Worker integration | [worker.md](docs/worker.md) |
+| Original v0.1 specification | [spec.md](docs/spec.md) |
