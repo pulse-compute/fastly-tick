@@ -126,6 +126,9 @@ export function summarize(events, source, coverage = {}, timingProfile = 'standa
   const times = tagged.map(e => e.atMs).filter(time).sort((a, b) => a - b)
   const allTimes = valid.map(e => e.atMs).filter(time).sort((a, b) => a - b)
   const totals = Object.fromEntries(counters.map(name => [name, outcomes.reduce((n, e) => n + e[name], 0)]))
+  const ackSettlement = Object.fromEntries([...settlementCounters].map(([tag, name]) =>
+    [name, valid.filter(event => event.FASTLYTICKSETTLE === tag).length]))
+  ackSettlement.primaryResultsObserved = ackSettlement.primaryStored + ackSettlement.primaryThrottled + ackSettlement.primaryUnconfirmed
   const admissionCounts = Object.fromEntries([...admissions].map(name => [name, outcomes.filter(e => e.admission === name).length]))
   let maxGap = null
   for (let i = 1; i < times.length; i++) maxGap = Math.max(maxGap ?? 0, times[i] - times[i - 1])
@@ -137,8 +140,7 @@ export function summarize(events, source, coverage = {}, timingProfile = 'standa
     otherProbes: probes.length - tagged.length, missingTimestamps: tagged.length - times.length,
     firstAtMs: times[0] ?? null, lastAtMs: times.at(-1) ?? null, maxObservedGapMs: maxGap,
     outcomesObserved: outcomes.length, arrivalOutcomeCountDifference: probes.length - outcomes.length,
-    ackSettlement: Object.fromEntries([...settlementCounters].map(([tag, name]) =>
-      [name, valid.filter(event => event.FASTLYTICKSETTLE === tag).length])),
+    ackSettlement,
     dispatchFailures: {
       timeout: valid.filter(e => e.event === 'fastly_tick.dispatch_error' && e.reason === 'timeout').length,
       transport: valid.filter(e => e.event === 'fastly_tick.dispatch_error' && e.reason === 'transport').length,
