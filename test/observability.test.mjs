@@ -169,6 +169,33 @@ test('Native receiver ACK is visible in a fresh read-only instance; status does 
   assert.deepEqual(events(view.result), [])
 })
 
+test('stdout counts a complete outcome when a short worker ID masks the unavailable PoP', async () => {
+  const lines = []
+  const result = send(registryState(registry([entry('b')])), {
+    onLogWrite(message) { lines.push(message) },
+  })
+  const line = lines.find(line => line.includes('fastly_tick.outcome'))
+  assert.ok(line?.includes('unavaila<redacted>le'))
+  const expected = outcome(result)
+  assert.equal(expected.acks, 1)
+  assert.deepEqual(parseEvent(line), expected)
+  const { events, coverage } = await collect(Readable.from([lines.join('\n')]))
+  const summary = summarize(events, 'deployed', coverage)
+  assert.equal(summary.outcomesObserved, 1)
+  assert.equal(summary.totals.sends, 1)
+  assert.equal(summary.totals.acks, 1)
+  assert.equal(summary.receiverPopCoverage, 'unavailable')
+  for (const masked of ['un<redacted>v<redacted>il<redacted>ble', '<redacted>']) {
+    assert.deepEqual(parseEvent(line.replace('unavaila<redacted>le', masked)), expected)
+  }
+  for (const invalid of ['SEA<redacted>', 'unavailable<redacted>', 'unavaila<redacted><redacted>le']) {
+    assert.equal(parseEvent(line.replace('unavaila<redacted>le', invalid)), null)
+  }
+  assert.equal(parseEvent(line.replace('"acks":1', '"acks":"<redacted>"')), null)
+  assert.equal(parseEvent(line.replace('"sends":1', '"sends":0')), null)
+  assert.equal(normalize({ ...expected, receiverPop: 'unavaila<redacted>le' }), null)
+})
+
 test('both sends retain individual ACK latencies, rejection/late-response counts and lateness', () => {
   const pair = () => registryState(registry([entry('a'), entry('b')]))
   const two = send(pair(), { nowMs: 60100, hostcallDelayMs: { 'fastly_http_req.pending_req_wait': 10 } })
