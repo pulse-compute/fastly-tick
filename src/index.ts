@@ -223,6 +223,10 @@ app.get('/__tick/probe', async (ctx) => {
   // Small authenticated HTTP observations make admission inspectable even while
   // No generation, token, or raw KV payload is exposed.
   if (admission === 'admitted') {
+    // Emit before registry work. A failed dispatch may have no complete outcome.
+    if (probeKind === 'healthcheck') {
+      ctx.log.info('{"FASTLYTICKADMITTED":' + clock.unixEpochMs + '}')
+    }
     // Keep the fixed descriptor disabled until deployed dispatch qualification.
     const requestWorkBudgetMs = 4000
     let dispatch = dispatchEnabled ? 'not-due' : 'disabled'

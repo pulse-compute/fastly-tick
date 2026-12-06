@@ -22,6 +22,10 @@ const sample = value => value === -1 || time(value)
 // Keep only a closed observation shape; raw lines, headers and payloads never escape.
 export function normalize(event) {
   if (!event || typeof event !== 'object') return null
+  if (time(event.FASTLYTICKADMITTED)) {
+    return { event: 'fastly_tick.admitted', receiver: 'fastly-tick', kind: 'healthcheck',
+      atMs: event.FASTLYTICKADMITTED, FASTLYTICKADMITTED: event.FASTLYTICKADMITTED }
+  }
   if (settlementCounters.has(event.FASTLYTICKSETTLE)) {
     return { event: 'fastly_tick.settlement', receiver: 'fastly-tick', FASTLYTICKSETTLE: event.FASTLYTICKSETTLE }
   }

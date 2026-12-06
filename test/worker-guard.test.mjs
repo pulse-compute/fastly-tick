@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { configuration, management, guard } from '../scripts/worker-guard.mjs'
+import { configuration, management, guard, watchRepair } from '../scripts/worker-guard.mjs'
 
 const config = configuration({ environment: 'test', serviceId: 'ReceiverService123', version: 3, storeId: 'TestStore123',
   worker: 'sample', timingProfile: 'five-second', windowMs: 15000 })
@@ -157,4 +157,18 @@ test('only a matching fallback ACK for a newer attempted slot completes recovery
     assert.equal(JSON.parse(f.items.get(receipt).raw).ackedSlot, matches ? 120000 : undefined)
     assert.ok(f.calls.every(call => call.key === receipt))
   }
+})
+
+
+test('watch resumes after an uncertain refresh and suppresses a repeat write', async () => {
+  const f = fixture()
+  f.loseReply = true
+  const controller = new AbortController()
+  const reports = []
+  await watchRepair(f.api, config, result => {
+    reports.push(result)
+    if (reports.length === 2) controller.abort()
+  }, f.clock, controller.signal)
+  assert.deepEqual(reports.map(r => r.status), ['guard-incomplete', 'repair-suppressed'])
+  assert.equal(f.calls.filter(w => w.key === deliveryKey).length, 1)
 })
