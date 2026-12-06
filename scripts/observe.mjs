@@ -7,6 +7,13 @@ const maxInputBytes = 16 * 1024 * 1024
 const maxLineBytes = 4096
 const minimumSamples = 20
 const counters = ['considered', 'selected', 'sends', 'acks', 'ackTimeouts', 'invalidAcks', 'redeliveries', 'exhausted', 'dropped']
+const settlementCounters = new Map([
+  ['PRIMARYATTEMPT', 'primaryAttempts'], ['PRIMARYSTORED', 'primaryStored'],
+  ['PRIMARYTHROTTLED', 'primaryThrottled'], ['PRIMARYUNCONFIRMED', 'primaryUnconfirmed'],
+  ['FALLBACKATTEMPT', 'fallbackAttempts'], ['FALLBACKSTORED', 'fallbackStored'],
+  ['FALLBACKPRESENT', 'fallbackAlreadyPresent'], ['FALLBACKUNCONFIRMED', 'fallbackUnconfirmed'],
+  ['MATCH', 'recoveryMatches'],
+])
 const admissions = new Set(['admitted', 'not-due', 'conflict', 'not-stored', 'unknown', 'failed', 'read-failed', 'invalid-state',
   'clock-unavailable', 'budget-exhausted', 'claimed-too-late', 'invalid-settings', 'pop-unavailable'])
 const time = value => Number.isSafeInteger(value) && value >= 0 && value <= 253402300799999
@@ -15,6 +22,9 @@ const sample = value => value === -1 || time(value)
 // Keep only a closed observation shape; raw lines, headers and payloads never escape.
 export function normalize(event) {
   if (!event || typeof event !== 'object') return null
+  if (settlementCounters.has(event.FASTLYTICKSETTLE)) {
+    return { event: 'fastly_tick.settlement', receiver: 'fastly-tick', FASTLYTICKSETTLE: event.FASTLYTICKSETTLE }
+  }
   // Short registry IDs can mask fragments of lowercase event names in Native stdout.
   // These fixed upper-case tags encode only the three public dispatch observations.
   if (event.FASTLYTICKDISPATCH === 'TIMEOUT' || event.FASTLYTICKDISPATCH === 'TRANSPORT') {
@@ -127,6 +137,8 @@ export function summarize(events, source, coverage = {}, timingProfile = 'standa
     otherProbes: probes.length - tagged.length, missingTimestamps: tagged.length - times.length,
     firstAtMs: times[0] ?? null, lastAtMs: times.at(-1) ?? null, maxObservedGapMs: maxGap,
     outcomesObserved: outcomes.length, arrivalOutcomeCountDifference: probes.length - outcomes.length,
+    ackSettlement: Object.fromEntries([...settlementCounters].map(([tag, name]) =>
+      [name, valid.filter(event => event.FASTLYTICKSETTLE === tag).length])),
     dispatchFailures: {
       timeout: valid.filter(e => e.event === 'fastly_tick.dispatch_error' && e.reason === 'timeout').length,
       transport: valid.filter(e => e.event === 'fastly_tick.dispatch_error' && e.reason === 'transport').length,

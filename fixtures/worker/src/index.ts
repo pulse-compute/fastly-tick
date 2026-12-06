@@ -27,6 +27,11 @@ async function tickHandler(ctx: PulseRouteContext) {
   } else if (claim.status !== 'stored') {
     return ctx.text('not accepted', { status: 503 })
   }
+  // Log only the matched callback route and verified slot after durable acceptance.
+  const callbackPath = ctx.req.path === '/__tick' ? '/__tick' : '/__tick/run'
+  const receiptState = claim.status === 'stored' ? 'stored' : 'duplicate'
+  ctx.log.info('{"event":"fastly_tick.worker_callback","path":"' + callbackPath +
+    '","SLOT":' + scheduledForMs + ',"receipt":"' + receiptState + '"}')
   return ctx.text('', { status: 202, headers: {
     'x-tick-invocation-id': runId, 'cache-control': 'no-store',
   } })
