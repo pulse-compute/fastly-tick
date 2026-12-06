@@ -104,7 +104,11 @@ test('stdout separates settlement throttles, fallback results and later recovery
   const metrics = summarize(logs.map(parseEvent).filter(Boolean), 'local').ackSettlement
   assert.deepEqual(metrics, { primaryAttempts: 1, primaryStored: 0, primaryThrottled: 1,
     primaryUnconfirmed: 0, fallbackAttempts: 1, fallbackStored: 1, fallbackAlreadyPresent: 0,
-    fallbackUnconfirmed: 0, recoveryMatches: 1 })
+    fallbackUnconfirmed: 0, recoveryMatches: 1, primaryResultsObserved: 1 })
+  const withoutAttempt = logs.filter(line => !line.includes('PRIMARYATTEMPT')).map(parseEvent).filter(Boolean)
+  const partial = summarize(withoutAttempt, 'local').ackSettlement
+  assert.equal(partial.primaryAttempts, 0)
+  assert.equal(partial.primaryResultsObserved, 1)
   logs.length = 0
   heartbeat(registryState(), 60000, opts)
   const normal = summarize(logs.map(parseEvent).filter(Boolean), 'local').ackSettlement
