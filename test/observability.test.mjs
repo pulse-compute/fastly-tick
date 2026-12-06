@@ -4,7 +4,7 @@ import { Readable } from 'node:stream'
 import { collect, fromHeaders, normalize, parseEvent, summarize } from '../scripts/observe.mjs'
 import { authority, execute, key, store, token } from './admission-fixture.mjs'
 import { enabledReceiver, worker, workerToken, workerUrl } from './dispatch-fixture.mjs'
-import { ackKey, deliveryKey, entry, record, registry, registryState, seed } from './registry-fixture.mjs'
+import { ackKey, delivery, deliveryKey, entry, record, registry, registryState, seed } from './registry-fixture.mjs'
 
 const enabled = enabledReceiver()
 after(() => enabled.cleanup())
@@ -190,7 +190,7 @@ test('both sends retain individual ACK latencies, rejection/late-response counts
   }
 })
 
-test('KV plus two bounded ACK waits leave response reserve; a timeout stops the next candidate', () => {
+test('KV plus two bounded ACK waits leave response reserve; two timed-out sends leave their outcome totals unknown', () => {
   const state = registryState(registry([entry('a'), entry('b')]))
   const result = send(state, { fault: stage => ['lookup', 'insert'].includes(stage) ? { readyDelayMs: 50 } : undefined,
     hostcallDelayMs: { 'fastly_http_req.pending_req_wait': 999 } })
@@ -203,8 +203,59 @@ test('KV plus two bounded ACK waits leave response reserve; a timeout stops the 
   })
   assert.equal(slow.response.body, 'healthy')
   assert.equal(slow.headers['x-tick-dispatch-error'], 'timeout')
-  assert.equal(slow.outboundRequests.length, 1)
+  assert.equal(slow.outboundRequests.length, 2)
   assert.equal(outcome(slow), null, 'partial error-path counters stay unknown')
+})
+
+test('a recoverable first fetch leaves its lease pending and a funded peer can ACK', () => {
+  for (const [reason, failure] of [['timeout', { delayMs: 2000 }], ['transport', { transportStatus: 1 }]]) {
+    const state = registryState(registry([entry('a'), entry('b')]))
+    const observed = []
+    const result = send(state, { fixture: { status: 202, ...failure },
+      onLogWrite(line) { observed.push(parseEvent(line)) }, receive(request, fixture) {
+      fixture.delayMs = 0
+      // The injected host reads the transport result after observing the request.
+      fixture.transportStatus = JSON.parse(request.body).worker === 'a' && reason === 'transport' ? 1 : 0
+    } })
+    assert.equal(delivery(state, 'a').status, 'pending')
+    assert.ok(delivery(state, 'a').inFlightUntilMs > 60000)
+    assert.equal(delivery(state, 'b')?.status, 'acked')
+    assert.equal(result.outboundRequests.length, 2)
+    const summary = summarize(observed, 'local')
+    assert.equal(summary.dispatchFailures[reason], 1)
+    assert.equal(summary.retryAcksObserved, 0)
+    assert.equal(summary.outcomesObserved, 0)
+  }
+})
+
+test('after a timeout a peer needs its full ACK budget before its slot expires', () => {
+  const state = registryState(registry([entry('a'), entry('b')]))
+  const result = send(state, { nowMs: 118500, fixture: { neverHeaders: true } })
+  assert.equal(result.headers['x-tick-dispatch-error'], 'timeout')
+  assert.equal(result.outboundRequests.length, 1)
+  assert.equal(result.calls.some(call => call.key === deliveryKey('b')), false)
+})
+
+test('each enabled peer gets first position if only one send fits, including across cursor wrap', () => {
+  for (let count = 1; count <= 8; count++) {
+    const entries = Array.from({ length: count }, (_, i) => entry('w' + i, { everyMs: 15000 }))
+    const state = registryState(registry(entries))
+    seed(state, key, { version: 1, nextSweepAtMs: 0, rotation: 838, nextWorkerIndex: 6 })
+    const firsts = []
+    const sweeps = count === 2 ? 8 : 3 * count
+    for (let i = 0; i < sweeps; i++) {
+      const now = 60000 + i * 15000
+      let sent = false
+      const result = send(state, { nowMs: now, fixture: { neverHeaders: true },
+        receive() { sent = true },
+        realtimeClock() { return { nanoseconds: BigInt(now + (sent ? 4000 : 0)) * 1000000n } },
+      })
+      assert.equal(result.outboundRequests.length, 1)
+      firsts.push(JSON.parse(result.outboundRequests[0].body).worker)
+    }
+    assert.equal(new Set(firsts).size, count, firsts.join(','))
+    if (count === 2) assert.equal(firsts.filter(id => id === 'w1').length, 4)
+  }
 })
 
 test('summaries withhold percentiles below 20 individual ACK samples and never certify deployment', () => {
@@ -221,6 +272,13 @@ test('summaries withhold percentiles below 20 individual ACK samples and never c
   assert.equal(summarize([], 'deployed').maxObservedGapMs, null)
   assert.equal(normalize({ ...base, acks: 3 }), null)
   assert.equal(normalize({ ...base, admission: 'secret-payload' }), null)
+})
+
+test('summarizer accepts earlier dispatch warnings and drops unrecognized markers', () => {
+  const warning = { event: 'fastly_tick.dispatch_error', receiver: 'fastly-tick', reason: 'timeout' }
+  assert.deepEqual(normalize({ ...warning, unrelated: token }), warning)
+  assert.equal(normalize({ FASTLYTICKDISPATCH: 'OTHER' }), null)
+  assert.equal(normalize({ ...warning, reason: token }), null)
 })
 
 test('stream collection bounds bytes/lines/events and drops unrelated secret-bearing content', async () => {

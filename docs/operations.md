@@ -67,10 +67,9 @@ cancellation or healthy transport recovery.
 The app attempts one `fastly_tick.probe` arrival log and one closed
 `fastly_tick.outcome` summary. It includes no IDs, bodies, tokens, secret-bearing
 headers, opaque generations, or raw KV. Logging failure does not gate work.
-Recoverable dispatch failures emit a closed `fastly_tick.dispatch_error` warning
-with only `receiver` and a `timeout` or `transport` reason. They return healthy
-without an outcome summary because partial counters are unknown. The summarizer
-ignores these warnings; arrival/outcome differences must not be filled with zeros.
+Each recoverable fetch failure emits a `fastly_tick.dispatch_error` warning before another attempt can start. The log summarizer counts these under `dispatchFailures.timeout` and `dispatchFailures.transport`. A timely, matching ACK on attempt two or three emits `fastly_tick.retry_ack` and increments `retryAcksObserved`, including a same-heartbeat recovery. A fixed uppercase dispatch marker keeps these observations recognizable when a short worker ID masks part of the lowercase event name in stdout. The marker contains only the event category. These counts describe observed events. A retry ACK can also appear in a complete sweep's ACK totals.
+
+A sweep with a fetch failure returns the last dispatch disposition and the last fetch error reason. For example, `x-tick-dispatch: acked` with `x-tick-dispatch-error: timeout` is possible when a peer or retry succeeds. Such a sweep omits the complete outcome summary because the receiver cannot tell whether the failed fetch reached its worker. Preserve missing totals as unknown.
 
 The pinned release includes the fix for [Pulse #254](https://github.com/pulse-compute/pulse/issues/254):
 registry key `id` no longer corrupts unrelated structured metric keys. Tests

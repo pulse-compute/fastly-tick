@@ -14,7 +14,20 @@ const sample = value => value === -1 || time(value)
 
 // Keep only a closed observation shape; raw lines, headers and payloads never escape.
 export function normalize(event) {
-  if (!event || event.receiver !== 'fastly-tick' || !['manual', 'healthcheck'].includes(event.kind)) return null
+  if (!event || typeof event !== 'object') return null
+  // Short registry IDs can mask fragments of lowercase event names in Native stdout.
+  // These fixed upper-case tags encode only the three public dispatch observations.
+  if (event.FASTLYTICKDISPATCH === 'TIMEOUT' || event.FASTLYTICKDISPATCH === 'TRANSPORT') {
+    return { event: 'fastly_tick.dispatch_error', receiver: 'fastly-tick',
+      reason: event.FASTLYTICKDISPATCH === 'TIMEOUT' ? 'timeout' : 'transport' }
+  }
+  if (event.FASTLYTICKDISPATCH === 'RETRYACK') return { event: 'fastly_tick.retry_ack', receiver: 'fastly-tick' }
+  if (event.receiver !== 'fastly-tick') return null
+  if (event.event === 'fastly_tick.dispatch_error' && ['timeout', 'transport'].includes(event.reason)) {
+    return { event: event.event, receiver: 'fastly-tick', reason: event.reason }
+  }
+  if (event.event === 'fastly_tick.retry_ack') return { event: event.event, receiver: 'fastly-tick' }
+  if (!['manual', 'healthcheck'].includes(event.kind)) return null
   const result = { event: event.event, receiver: 'fastly-tick', kind: event.kind, atMs: event.atMs }
   if (event.event === 'fastly_tick.probe') return event.atMs === null || time(event.atMs) ? result : null
   if (event.event !== 'fastly_tick.outcome' || !sample(event.atMs) || !admissions.has(event.admission) ||
@@ -90,6 +103,11 @@ export function summarize(events, source, coverage = {}, timingProfile = 'standa
     otherProbes: probes.length - tagged.length, missingTimestamps: tagged.length - times.length,
     firstAtMs: times[0] ?? null, lastAtMs: times.at(-1) ?? null, maxObservedGapMs: maxGap,
     outcomesObserved: outcomes.length, arrivalOutcomeCountDifference: probes.length - outcomes.length,
+    dispatchFailures: {
+      timeout: valid.filter(e => e.event === 'fastly_tick.dispatch_error' && e.reason === 'timeout').length,
+      transport: valid.filter(e => e.event === 'fastly_tick.dispatch_error' && e.reason === 'transport').length,
+    },
+    retryAcksObserved: valid.filter(e => e.event === 'fastly_tick.retry_ack').length,
     admissionCounts, popSelected: outcomes.filter(e => e.popMode === 'all').length,
     popNonselected: admissionCounts['pop-unavailable'],
     popSelectionUnknown: outcomes.filter(e => e.popMode !== 'all' && e.admission !== 'pop-unavailable').length,

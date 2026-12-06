@@ -6,7 +6,7 @@ The static transport and worker fixture use Pulse rc.1. Dispatch is disabled by 
 
 An admitted sweep uses literal POST calls to
 `https://uptime.example.com/__tick/run`, bound to the preconfigured **`uptime`**
-backend. This hostname is a placeholder; replace it at every literal call site and
+backend. This hostname is a placeholder; replace it at the literal worker fetch and
 in `.pulse/config.ts` before any deployment that enables dispatch. No dynamic
 backends, caller-selected URLs, registry-loaded paths, or custom header maps are
 accepted. Use the [VCL entry](trigger.md#recommended-production-routing) as the next hop for the flywheel, or the worker origin for direct dispatch. Configure its address, Host override, TLS
@@ -75,13 +75,11 @@ The normal Wasm gate now checks the fixes originally tracked in Pulse #250,
 | Contract | Checked behavior |
 | --- | --- |
 | Fetch deadline | Headers at or after 1,000ms time out; headers before it can ACK without waiting for the body |
-| Transport recovery | Send/wait failures return healthy with a transport marker, preserving the pending claim without an immediate retry |
+| Transport recovery | A collected send/wait failure preserves its claim. The next eligible candidate can proceed within the remaining budget. |
 | Missing ACK header | A missing ID remains healthy and unacknowledged |
 | Structured logs | Post-KV metric keys survive and actual guest writes exclude credentials |
 
-The application error handler also emits a closed `fastly_tick.dispatch_error`
-warning with reason `timeout` or `transport`. That path has no complete outcome
-counters; consumers must retain unknown values rather than invent zeros.
+The receiver collects recoverable errors on the fixed worker fetch. A rejected fetch emits a `fastly_tick.dispatch_error` warning with reason `timeout` or `transport`. The lease stays pending. A funded peer can still run, or a lone eligible worker can use its opt-in same-heartbeat retry. See [observation semantics](operations.md#per-probe-observations).
 
 The work budget remains 4,000ms within a 5,000ms health check, leaving a 1,000ms
 response reserve. Before send, the app reserves the ACK budget and 500ms for
@@ -138,12 +136,7 @@ without consuming the response body. Injected ABI cases also cover the exact
 1,000ms boundary, retained pending leases, and parsing emitted structured log
 bytes with all required counter keys intact.
 
-The receiver handles only `PULSE_FETCH_NETWORK` and `PULSE_FETCH_TIMEOUT` during
-the dispatch phase. It returns `x-tick-dispatch: unacknowledged` and
-`x-tick-dispatch-error: transport|timeout`, leaving the existing delivery lease
-pending because the worker may have received the attempt. The aborted sweep has
-no complete counter observation: absent counters remain unknown, never zero.
-Other errors retain their existing handling.
+Collection covers `PULSE_FETCH_NETWORK` and `PULSE_FETCH_TIMEOUT`. The response carries the last `x-tick-dispatch-error` and the last dispatch disposition. The failed attempt may have reached the worker. The receiver withholds a complete sweep summary in this case.
 
 Each run requires a fresh output directory and retains terminal status, step
 logs, case results, application input hashes, package hashes, Viceroy identity,

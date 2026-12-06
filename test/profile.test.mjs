@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test, { after } from 'node:test'
+import { parseEvent, summarize } from '../scripts/observe.mjs'
 import { authority, execute, token } from './admission-fixture.mjs'
 import { enabledReceiver, worker, workerToken, workerUrl } from './dispatch-fixture.mjs'
 import { ackRecord, delivery, deliveryKey, entry, registry, registryKey, registryState, seed } from './registry-fixture.mjs'
@@ -68,15 +69,16 @@ test('switch profiles with a pending record and keep its slot and lease fences',
 function retry({ workerOptions = {}, workers, firstDelay = 1500, secondStatus = 202, secondDelay = 0, nowMs = 65000, fault } = {}) {
   const state = registryState(registry(workers ?? [fastWorker({ sameHeartbeatRetry: true, ...workerOptions })]))
   const attempts = []
+  const observed = []
   const fixture = { delayMs: firstDelay, headers: {}, status: 202 }
-  const result = probe(fast.binary, state, nowMs, fixture, { fault, onOutboundRequest(request) {
+  const result = probe(fast.binary, state, nowMs, fixture, { fault, onLogWrite(line) { observed.push(parseEvent(line)) }, onOutboundRequest(request) {
     const headers = Object.fromEntries(request.headers)
     attempts.push([headers['x-tick-invocation-id'], headers['x-tick-attempt']])
     fixture.headers = { 'x-tick-invocation-id': headers['x-tick-invocation-id'] }
     fixture.delayMs = secondDelay
     fixture.status = attempts.length === 1 ? 202 : secondStatus
   } })
-  return { attempts, result, record: delivery(state) }
+  return { attempts, result, record: delivery(state), summary: summarize(observed, 'local') }
 }
 
 test('retry reserves the same ID after lease expiry and settles the second result', () => {
@@ -84,11 +86,16 @@ test('retry reserves the same ID after lease expiry and settles the second resul
     const r = retry({ workerOptions: { maxAttempts: 2 }, secondStatus })
     assert.deepEqual(r.attempts, [['uptime:slot:65000', '1'], ['uptime:slot:65000', '2']])
     assert.equal(r.record.status, secondStatus === 202 ? 'acked' : 'exhausted')
+    assert.equal(r.summary.dispatchFailures.timeout, 1)
+    assert.equal(r.summary.retryAcksObserved, secondStatus === 202 ? 1 : 0)
+    assert.equal(r.summary.outcomesObserved, 0)
     assert.equal(r.record.attempts, 2)
     assert.equal(r.record.nextAttemptAtMs, 71500)
     assert.equal(r.record.inFlightUntilMs, 0)
   }
   const uncertain = retry({ secondDelay: 1500 })
+  assert.equal(uncertain.summary.dispatchFailures.timeout, 2)
+  assert.equal(uncertain.summary.retryAcksObserved, 0)
   assert.equal(uncertain.result.response.status, 200)
   assert.equal(uncertain.record.status, 'pending')
   assert.equal(uncertain.record.attempts, 2)
@@ -97,12 +104,15 @@ test('retry reserves the same ID after lease expiry and settles the second resul
 
 test('late ACK, live lease, attempt ceiling, second candidate and slot budget fence retries', () => {
   for (const options of [{ firstDelay: 1000 }, { firstDelay: 1499 }, { workerOptions: { maxAttempts: 1 } },
-    { workers: [fastWorker({})] }, { workerOptions: { sameHeartbeatRetry: false } }, { nowMs: 68500 },
-    { workers: [fastWorker({ sameHeartbeatRetry: true }), entry('other')] }]) {
+    { workers: [fastWorker({})] }, { workerOptions: { sameHeartbeatRetry: false } }, { nowMs: 68500 }]) {
     const r = retry(options)
     assert.equal(r.attempts.length, 1)
     assert.notEqual(r.record.status, 'acked')
   }
+  const withPeer = retry({ workers: [fastWorker({ sameHeartbeatRetry: true }), entry('other')] })
+  assert.deepEqual(withPeer.attempts, [['uptime:slot:65000', '1'], ['other:slot:60000', '1']])
+  assert.equal(withPeer.record.status, 'pending')
+  assert.equal(withPeer.summary.retryAcksObserved, 0)
   let writes = 0
   const lost = retry({ fault(stage, detail) {
     if (stage === 'insert' && detail.key === deliveryKey('uptime') && ++writes === 2) return { status: 1, commit: true }

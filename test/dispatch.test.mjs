@@ -126,7 +126,7 @@ test('fetch errors return healthy, retain the claim and emit a closed warning', 
     const warnings = emitted.filter(line => line.includes('fastly_tick.dispatch_error'))
     assert.equal(warnings.length, 1)
     assert.deepEqual(JSON.parse(warnings[0].slice(warnings[0].indexOf('{'))), {
-      event: 'fastly_tick.dispatch_error', receiver: 'fastly-tick', reason,
+      event: 'fastly_tick.dispatch_error', receiver: 'fastly-tick', reason, FASTLYTICKDISPATCH: reason.toUpperCase(),
     })
     for (const secret of [token, workerToken]) assert.ok(!emitted.some(line => line.includes(secret)))
   }

@@ -127,8 +127,8 @@ separate from the probe token. Bindings do not provision resources. Never use
 fixture tokens live. Supply account/probe credentials through your secret manager
 or environment; keep tokens out of git and debug output.
 
-The literal fetch URLs in `src/index.ts` and their `.pulse/config.ts` binding
-use **`uptime.example.com` as a placeholder**. Replace the fetch sites and the binding
+The worker fetch URL in `src/index.ts` and its `.pulse/config.ts` binding
+use **`uptime.example.com` as a placeholder**. Replace the fetch URL and the binding
 with the entry hostname for the recommended topology, or the worker origin for direct dispatch. Keep
 `dispatchEnabled = false` until the strict qualification and deployed smoke pass;
 then select dispatch in the receiver build configuration and review the candidate.
