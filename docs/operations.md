@@ -67,6 +67,8 @@ cancellation or healthy transport recovery.
 The app attempts one `fastly_tick.probe` arrival log and one closed
 `fastly_tick.outcome` summary. It includes no IDs, bodies, tokens, secret-bearing
 headers, opaque generations, or raw KV. Logging failure does not gate work.
+When Native stdout masks part of the fixed `receiverPop` value `unavailable`, the summarizer still counts an otherwise complete outcome. PoP coverage stays unavailable. A missing or unreadable required counter still excludes that outcome from sweep totals. Existing log captures can be replayed with the updated summarizer.
+
 Each recoverable fetch failure emits a `fastly_tick.dispatch_error` warning before another attempt can start. The log summarizer counts these under `dispatchFailures.timeout` and `dispatchFailures.transport`. A timely, matching ACK on attempt two or three emits `fastly_tick.retry_ack` and increments `retryAcksObserved`, including a same-heartbeat recovery. A fixed uppercase dispatch marker keeps these observations recognizable when a short worker ID masks part of the lowercase event name in stdout. The marker contains only the event category. These counts describe observed events. A retry ACK can also appear in a complete sweep's ACK totals.
 
 A sweep with a fetch failure returns the last dispatch disposition and the last fetch error reason. For example, `x-tick-dispatch: acked` with `x-tick-dispatch-error: timeout` is possible when a peer or retry succeeds. Such a sweep omits the complete outcome summary because the receiver cannot tell whether the failed fetch reached its worker. Preserve missing totals as unknown.

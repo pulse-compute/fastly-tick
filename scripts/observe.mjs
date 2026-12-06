@@ -47,11 +47,35 @@ export function normalize(event) {
   return result
 }
 
+// Each Native redaction replaces a nonempty span. Only accept fragments that
+// fit the fixed public sentinel in order; never infer a location or a metric.
+function isRedactedUnavailable(value) {
+  if (typeof value !== 'string' || !value.includes('<redacted>')) return false
+  const expected = 'unavailable'
+  const parts = value.split('<redacted>')
+  const prefix = parts.shift()
+  const suffix = parts.pop()
+  if (!expected.startsWith(prefix) || !expected.endsWith(suffix)) return false
+  let end = prefix.length
+  for (const part of parts) {
+    const start = expected.indexOf(part, end + 1)
+    if (start < 0) return false
+    end = start + part.length
+  }
+  return end < expected.length - suffix.length
+}
+
 export function parseEvent(line) {
   if (Buffer.byteLength(line) > maxLineBytes) return null
   const start = line.indexOf('{')
   if (start < 0) return null
-  try { return normalize(JSON.parse(line.slice(start))) } catch { return null }
+  try {
+    const event = JSON.parse(line.slice(start))
+    if (event?.event === 'fastly_tick.outcome' && isRedactedUnavailable(event.receiverPop)) {
+      event.receiverPop = 'unavailable'
+    }
+    return normalize(event)
+  } catch { return null }
 }
 
 // Authenticated response metadata remains usable while Native log delivery is deferred.
