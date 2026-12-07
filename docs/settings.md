@@ -31,7 +31,7 @@ The default profile is `standard`. Both profiles default dispatch off. The authe
 
 ## Worker settings and profile changes
 
-A worker's `everyMs` must be a whole multiple of the current sweep resolution, up to 86,400,000 ms. For example, a 60-second worker on a five-second receiver still has one delivery slot per minute. The registry also owns `enabled`, `ackTimeoutMs` (1–1,000), and `maxAttempts` (1–3 including the first send).
+A worker's `everyMs` must be a whole multiple of the current sweep resolution, up to 86,400,000 ms. For eight enabled workers sharing the five-second receiver, the recommended starting period is **30,000 ms**. A full rotation needs four productive two-send sweeps. The hosted comparison measured roughly seven seconds between claims. Worker periods are explicit in every registry entry. [Eight-worker registry](../deploy/registry.five-second.example.json) · [Hosted results](operations.md#hosted-worker-cadence-comparison) The registry also owns `enabled`, `ackTimeoutMs` (1–1,000), and `maxAttempts` (1–3 including the first send).
 
 Both profiles recognize persisted deliveries on the five-second grid. On a profile switch, install worker periods valid for the target profile. The new receiver respects the existing sweep deadline and live delivery lease. For a changed period it can reserve only a strictly newer aligned slot. Replacing an expired pending slot records its dropped timestamp. This compatibility applies to receivers built with profile support. An older binary with the original 15-second-only reader can reject a five-second record.
 
