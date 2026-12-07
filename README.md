@@ -154,7 +154,7 @@ For local HTTP tests, install **Viceroy 0.21.1** and run `PULSE_VICEROY_BIN=/abs
 
 **2. Destination and build.** Replace the placeholder `uptime.example.com` in `src/index.ts` and `.pulse/config.ts` with your entry hostname. Choose the standard or five-second profile and keep dispatch off until qualification passes. [Settings](docs/settings.md)
 
-**3. Registry.** Copy `deploy/registry.example.json` to the ignored `deploy/registry.local.json`, edit it, then wrap it in Pulse's KV envelope once:
+**3. Registry.** For eight workers on the five-second receiver, start with [the 30-second worker registry](deploy/registry.five-second.example.json). The [standard starter registry](deploy/registry.example.json) configures one worker at 60 seconds. Copy the appropriate example to `deploy/registry.local.json`, set the IDs your worker handles, then wrap it in Pulse's KV envelope once:
 
 ```sh
 node --input-type=module <<'JS'

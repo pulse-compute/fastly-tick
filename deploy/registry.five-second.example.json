@@ -1,0 +1,93 @@
+{
+  "schema": "fastly-tick.registry.v1",
+  "workers": [
+    {
+      "id": "a",
+      "enabled": true,
+      "everyMs": 30000,
+      "backend": "uptime",
+      "path": "/__tick/run",
+      "method": "POST",
+      "authSecretRef": "UPTIME_TICK_TOKEN",
+      "ackTimeoutMs": 1000,
+      "maxAttempts": 2
+    },
+    {
+      "id": "b",
+      "enabled": true,
+      "everyMs": 30000,
+      "backend": "uptime",
+      "path": "/__tick/run",
+      "method": "POST",
+      "authSecretRef": "UPTIME_TICK_TOKEN",
+      "ackTimeoutMs": 1000,
+      "maxAttempts": 2
+    },
+    {
+      "id": "c",
+      "enabled": true,
+      "everyMs": 30000,
+      "backend": "uptime",
+      "path": "/__tick/run",
+      "method": "POST",
+      "authSecretRef": "UPTIME_TICK_TOKEN",
+      "ackTimeoutMs": 1000,
+      "maxAttempts": 2
+    },
+    {
+      "id": "d",
+      "enabled": true,
+      "everyMs": 30000,
+      "backend": "uptime",
+      "path": "/__tick/run",
+      "method": "POST",
+      "authSecretRef": "UPTIME_TICK_TOKEN",
+      "ackTimeoutMs": 1000,
+      "maxAttempts": 2
+    },
+    {
+      "id": "e",
+      "enabled": true,
+      "everyMs": 30000,
+      "backend": "uptime",
+      "path": "/__tick/run",
+      "method": "POST",
+      "authSecretRef": "UPTIME_TICK_TOKEN",
+      "ackTimeoutMs": 1000,
+      "maxAttempts": 2
+    },
+    {
+      "id": "f",
+      "enabled": true,
+      "everyMs": 30000,
+      "backend": "uptime",
+      "path": "/__tick/run",
+      "method": "POST",
+      "authSecretRef": "UPTIME_TICK_TOKEN",
+      "ackTimeoutMs": 1000,
+      "maxAttempts": 2
+    },
+    {
+      "id": "g",
+      "enabled": true,
+      "everyMs": 30000,
+      "backend": "uptime",
+      "path": "/__tick/run",
+      "method": "POST",
+      "authSecretRef": "UPTIME_TICK_TOKEN",
+      "ackTimeoutMs": 1000,
+      "maxAttempts": 2
+    },
+    {
+      "id": "h",
+      "enabled": true,
+      "everyMs": 30000,
+      "backend": "uptime",
+      "path": "/__tick/run",
+      "method": "POST",
+      "authSecretRef": "UPTIME_TICK_TOKEN",
+      "ackTimeoutMs": 1000,
+      "maxAttempts": 2
+    }
+  ]
+}

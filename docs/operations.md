@@ -228,7 +228,7 @@ The first pass starts immediately. After each pass the process waits `windowMs` 
 Measure a cohort in which all enabled workers share a period and remain enabled throughout the window. Export the complete worker KV receipt key list as a JSON array (paginate to the end). Supply UTC epoch milliseconds for a half-open window and the exact roster, for example:
 
 ```json
-{"startMs":1800000000000,"endMs":1800003600000,"everyMs":20000,"workers":["a","b","c","d","e","f","g","h"]}
+{"startMs":1800000000000,"endMs":1800003600000,"everyMs":30000,"workers":["a","b","c","d","e","f","g","h"]}
 ```
 
 ```sh
@@ -240,4 +240,15 @@ Use an isolated census with autonomous worker receipts only. Exclude manual cont
 
 Each admitted healthcheck emits `FASTLYTICKADMITTED` with its probe start time before registry and dispatch work. The report joins that marker and any completed admitted outcome on this timestamp, deduplicating repeated observations. Older receivers contribute through complete outcomes only. `bySendsObserved` counts sweeps with zero, one and two sends in that order. `unknownSends` counts observed admissions without a complete outcome. Manual probes are excluded. A sampled or interrupted log capture yields lower bounds even when the durable receipt census is complete.
 
-Eight workers at a 20-second cadence require four two-send sweeps per slot. The report also computes a lower bound from durable receipts. For example, seven distinct worker receipts prove at least four admitted sweeps even if the tail missed every marker. Each observed one-send or zero-send outcome reduces the possible deliveries from those sweeps. Compare both lower bounds with the required admissions, then compare known sends and receipts. An admission shortfall in sampled logs alone cannot establish a missed sweep. Compare the per-worker longest gaps alongside the aggregate coverage.
+Eight workers sharing a period require four two-send sweeps per slot. The report also computes a lower bound from durable receipts. For example, seven distinct worker receipts prove at least four admitted sweeps even if the tail missed every marker. Each observed one-send or zero-send outcome reduces the possible deliveries from those sweeps. Compare both lower bounds with the required admissions, then compare known sends and receipts. An admission shortfall in sampled logs alone cannot establish a missed sweep. Compare the per-worker longest gaps alongside the aggregate coverage.
+
+### Hosted worker cadence comparison
+
+Two 45-minute runs on PR #35 used the same dispatch-enabled five-second receiver, eight enabled worker IDs and a two-send limit. Each fixture ACK followed a durable receipt. The table counts distinct worker receipts across complete UTC slots, including the first complete slot.
+
+| Worker period | Durable receipts / scheduled | Slots with all eight receipts | Longest consecutive misses per worker (maximum) | Receipts per minute of complete slots |
+| --- | ---: | ---: | ---: | ---: |
+| 20 s | 751/1,072 (70.06%) | 0/134 | 2 | 16.81 |
+| 30 s | 702/712 (98.60%) | 85/89 | 1 | 15.78 |
+
+At 30 seconds the first complete slot had two receipts. The remaining 88 slots had 700/704 (99.43%). Sampled median claim spacing was 7.04 seconds at 20 seconds and 7.14 seconds at 30 seconds (16 and 9 consecutive intervals respectively). Choose the 30-second starter when coverage across all eight workers matters. Qualify the period again if worker response times, cohort size or receiver profile change.

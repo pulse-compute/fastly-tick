@@ -48,7 +48,7 @@ if (mode === 'check') {
       'worker/index.ts', 'dist/worker/index.js', 'docs/worker.md',
       'tsconfig.json', 'fastly.toml', 'scripts/report.mjs', 'test/pulse.harness.ts',
       'fixtures/worker/package.json', 'fixtures/worker/.pulse/config.ts', 'fixtures/worker/src/index.ts',
-      'deploy/trigger.example.json', 'deploy/registry.example.json', 'docs/terraform.md',
+      'deploy/trigger.example.json', 'deploy/registry.example.json', 'deploy/registry.five-second.example.json', 'docs/terraform.md',
       'deploy/terraform/versions.tf', 'deploy/terraform/variables.tf', 'deploy/terraform/main.tf',
       'deploy/terraform/outputs.tf', 'deploy/terraform/.terraform.lock.hcl',
       'deploy/terraform/terraform.tfvars.example', 'deploy/terraform/tests/setup.tftest.hcl', 'dist/bin/main.wasm',
