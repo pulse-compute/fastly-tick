@@ -28,6 +28,18 @@ async function recordAck(ctx: PulseContext, key: string, runId: string, schedule
   return replaced.status
 }
 
+// Recheck after the retry CAS, since the first attempt can ACK while it is
+// being reserved. Only an explicit miss authorizes proceeding to the send fence.
+async function retryAckStatus(ctx: PulseContext, key: string, reservedAtMs: number,
+                              workDeadlineMs: number, slotDeadlineMs: number): Promise<string> {
+  const now = await ctx.time.now()
+  if (now.status !== 'ok' || now.unixEpochMs < reservedAtMs ||
+      now.unixEpochMs >= workDeadlineMs || now.unixEpochMs >= slotDeadlineMs) return 'budget-exhausted'
+  const records = ctx.kv<Ack>('tick')
+  const ack = await records.getVersioned(key)
+  return ack.status
+}
+
 // Stop at response headers. A rejected fetch leaves the reservation intact.
 async function sendAttempt(ctx: PulseContext, token: string, runId: string, attempt: number,
                            body: string, waitMs: number): Promise<string> {
@@ -311,6 +323,7 @@ app.get('/__tick/probe', async (ctx) => {
           let expectedLease = 0
           if (first >= 0) {
             const item = registry.workers[first]
+            const attemptLimit = slotClaims && item.maxAttempts > 2 ? 2 : item.maxAttempts
             let readStatus = 'not-read'
             let generationTag = '-'
             let observedSlotMs = -1
@@ -403,7 +416,7 @@ app.get('/__tick/probe', async (ctx) => {
                   if (dispatchEnabled && old.runId === runId && old.everyMs === item.everyMs &&
                       observedStatus === 'pending' && (!slotClaims || ackCheck === 'not-found') &&
                       old.attempts > 0 && old.inFlightUntilMs <= beforeRead.unixEpochMs) {
-                    if (old.attempts >= item.maxAttempts) {
+                    if (old.attempts >= attemptLimit) {
                       retire = true
                       attemptNumber = old.attempts
                       previousRetryAtMs = old.nextAttemptAtMs
@@ -418,7 +431,7 @@ app.get('/__tick/probe', async (ctx) => {
                 const beforeWrite = await ctx.time.now()
                 if (traceDecisions) elapsedMs = beforeWrite.status === 'ok' ? beforeWrite.unixEpochMs - clock.unixEpochMs : -1
                 if (beforeWrite.status !== 'ok' || beforeWrite.unixEpochMs < beforeRead.unixEpochMs ||
-                    (slotClaims && beforeWrite.unixEpochMs >= scheduledForMs + item.everyMs) ||
+                    (slotClaims && beforeWrite.unixEpochMs + (retry ? item.ackTimeoutMs : 0) >= scheduledForMs + item.everyMs) ||
                     beforeWrite.unixEpochMs - clock.unixEpochMs >= kvBudgetMs) {
                   registryStatus = 'budget-exhausted'
                   reservation = 'write-fence'
@@ -463,17 +476,24 @@ app.get('/__tick/probe', async (ctx) => {
                           if (workerToken[c] <= ' ' || workerToken[c] > '~') validToken = false
                         }
                       }
+                      let retryAck = 'not-found'
+                      if (slotClaims && retry && validToken) {
+                        const ackStatus = await retryAckStatus(ctx, ackKey, beforeWrite.unixEpochMs + 0,
+                          clock.unixEpochMs + requestWorkBudgetMs - item.ackTimeoutMs - 500, scheduledForMs + item.everyMs - item.ackTimeoutMs)
+                        retryAck = ackStatus
+                      }
                       if (!validToken) dispatch = 'secret-unavailable'
+                      else if (retryAck !== 'not-found') dispatch = 'retry-suppressed'
                       else {
                         const beforeSend = await ctx.time.now()
                         if (beforeSend.status !== 'ok' || beforeSend.unixEpochMs < beforeWrite.unixEpochMs) dispatch = 'clock-unavailable'
-                        else if ((slotClaims && beforeSend.unixEpochMs >= scheduledForMs + item.everyMs) ||
+                        else if ((slotClaims && beforeSend.unixEpochMs + (retry ? item.ackTimeoutMs : 0) >= scheduledForMs + item.everyMs) ||
                                  beforeSend.unixEpochMs - clock.unixEpochMs >= requestWorkBudgetMs - item.ackTimeoutMs - 500 ||
                                  beforeSend.unixEpochMs + item.ackTimeoutMs > candidateDelivery.inFlightUntilMs) dispatch = 'budget-exhausted'
                         else {
                           // Only the compiled destination and reserved headers have authority.
                           let headerWaitMs = item.ackTimeoutMs
-                          if (second === -1 && item.sameHeartbeatRetry === true && attemptNumber === 1 && item.maxAttempts >= 2 &&
+                          if (!slotClaims && second === -1 && item.sameHeartbeatRetry === true && attemptNumber === 1 && item.maxAttempts >= 2 &&
                               candidateDelivery.inFlightUntilMs + item.ackTimeoutMs + 500 < clock.unixEpochMs + requestWorkBudgetMs &&
                               candidateDelivery.inFlightUntilMs + item.ackTimeoutMs < scheduledForMs + item.everyMs) {
                             // Continue waiting for absent headers through the lease fence.
@@ -485,7 +505,7 @@ app.get('/__tick/probe', async (ctx) => {
                           if (reply === 'timeout' || reply === 'transport') {
                             dispatch = 'unacknowledged'
                             dispatchError = reply
-                            if (second === -1 && item.sameHeartbeatRetry === true && attemptNumber === 1 && item.maxAttempts >= 2) {
+                            if (!slotClaims && second === -1 && item.sameHeartbeatRetry === true && attemptNumber === 1 && item.maxAttempts >= 2) {
                               retryFence = candidateDelivery.inFlightUntilMs
                               expectedLease = retryFence
                               retryAtMs = candidateDelivery.nextAttemptAtMs
@@ -512,7 +532,7 @@ app.get('/__tick/probe', async (ctx) => {
                               } else if (dispatch === 'late-ack') ackTimeouts++
                               else invalidAcks++
                               // Settle only the identical attempt under its current generation.
-                              const outcome = dispatch === 'acked' ? 'acked' : attemptNumber >= item.maxAttempts ? 'exhausted' : 'pending'
+                              const outcome = dispatch === 'acked' ? 'acked' : attemptNumber >= attemptLimit ? 'exhausted' : 'pending'
                               let ackSettled = false
                               if (slotClaims && dispatch === 'acked') {
                                 if (afterAck.unixEpochMs - clock.unixEpochMs < requestWorkBudgetMs - 500) {
@@ -551,7 +571,7 @@ app.get('/__tick/probe', async (ctx) => {
                                           ctx.log.info('{"FASTLYTICKSETTLE":"PRIMARYUNCONFIRMED"}')
                                         }
                                       }
-                                      if (settled.status === 'stored' && outcome === 'pending' && item.sameHeartbeatRetry === true &&
+                                      if (!slotClaims && settled.status === 'stored' && outcome === 'pending' && item.sameHeartbeatRetry === true &&
                                           second === -1 && attemptNumber === 1) {
                                         retryFence = candidateDelivery.inFlightUntilMs
                                         retryAtMs = candidateDelivery.nextAttemptAtMs
@@ -594,6 +614,7 @@ app.get('/__tick/probe', async (ctx) => {
           }
           if (second >= 0) {
             const item = registry.workers[second]
+            const attemptLimit = slotClaims && item.maxAttempts > 2 ? 2 : item.maxAttempts
             const recovering = retryFence >= 0 || dispatchError !== ''
             // A stacked attempt shares the probe clock and leaves time for its ACK and settlement.
             const sendCutoffMs = requestWorkBudgetMs - item.ackTimeoutMs - 500
@@ -693,7 +714,7 @@ app.get('/__tick/probe', async (ctx) => {
                   if (dispatchEnabled && old.runId === runId && old.everyMs === item.everyMs &&
                       observedStatus === 'pending' && (!slotClaims || ackCheck === 'not-found') &&
                       old.attempts > 0 && old.inFlightUntilMs <= beforeRead.unixEpochMs) {
-                    if (old.attempts >= item.maxAttempts) {
+                    if (old.attempts >= attemptLimit) {
                       retire = true
                       attemptNumber = old.attempts
                       previousRetryAtMs = old.nextAttemptAtMs
@@ -710,7 +731,7 @@ app.get('/__tick/probe', async (ctx) => {
                 const beforeWrite = await ctx.time.now()
                 if (traceDecisions) elapsedMs = beforeWrite.status === 'ok' ? beforeWrite.unixEpochMs - clock.unixEpochMs : -1
                 if (beforeWrite.status !== 'ok' || beforeWrite.unixEpochMs < beforeRead.unixEpochMs ||
-                    (slotClaims && beforeWrite.unixEpochMs >= scheduledForMs + item.everyMs) ||
+                    (slotClaims && beforeWrite.unixEpochMs + (retry ? item.ackTimeoutMs : 0) >= scheduledForMs + item.everyMs) ||
                     beforeWrite.unixEpochMs - clock.unixEpochMs >= preparationCutoffMs ||
                     (recovering && beforeWrite.unixEpochMs + item.ackTimeoutMs >= slotEnd)) {
                   registryStatus = 'budget-exhausted'
@@ -756,11 +777,18 @@ app.get('/__tick/probe', async (ctx) => {
                           if (workerToken[c] <= ' ' || workerToken[c] > '~') validToken = false
                         }
                       }
+                      let retryAck = 'not-found'
+                      if (slotClaims && retry && validToken) {
+                        const ackStatus = await retryAckStatus(ctx, ackKey, beforeWrite.unixEpochMs + 0,
+                          clock.unixEpochMs + sendCutoffMs, scheduledForMs + item.everyMs - item.ackTimeoutMs)
+                        retryAck = ackStatus
+                      }
                       if (!validToken) dispatch = 'secret-unavailable'
+                      else if (retryAck !== 'not-found') dispatch = 'retry-suppressed'
                       else {
                         const beforeSend = await ctx.time.now()
                         if (beforeSend.status !== 'ok' || beforeSend.unixEpochMs < beforeWrite.unixEpochMs) dispatch = 'clock-unavailable'
-                        else if ((slotClaims && beforeSend.unixEpochMs >= scheduledForMs + item.everyMs) ||
+                        else if ((slotClaims && beforeSend.unixEpochMs + (retry ? item.ackTimeoutMs : 0) >= scheduledForMs + item.everyMs) ||
                                  beforeSend.unixEpochMs - clock.unixEpochMs >= sendCutoffMs ||
                                  beforeSend.unixEpochMs + item.ackTimeoutMs > candidateDelivery.inFlightUntilMs ||
                                  (recovering && beforeSend.unixEpochMs + item.ackTimeoutMs >= slotEnd)) dispatch = 'budget-exhausted'
@@ -791,7 +819,7 @@ app.get('/__tick/probe', async (ctx) => {
                               } else if (dispatch === 'late-ack') ackTimeouts++
                               else invalidAcks++
                               // Settle only the identical attempt under its current generation.
-                              const outcome = dispatch === 'acked' ? 'acked' : attemptNumber >= item.maxAttempts ? 'exhausted' : 'pending'
+                              const outcome = dispatch === 'acked' ? 'acked' : attemptNumber >= attemptLimit ? 'exhausted' : 'pending'
                               let ackSettled = false
                               if (slotClaims && dispatch === 'acked') {
                                 if (afterAck.unixEpochMs - clock.unixEpochMs < requestWorkBudgetMs - 500) {

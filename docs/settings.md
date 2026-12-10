@@ -48,8 +48,14 @@ A worker's `everyMs` must be a whole multiple of the current sweep resolution, u
 
 Both profiles recognize persisted deliveries on the five-second grid. On a profile switch, install worker periods valid for the target profile. The new receiver respects the existing sweep deadline and live delivery lease. For a changed period it can reserve only a strictly newer aligned slot. Replacing an expired pending slot records its dropped timestamp. This compatibility applies to receivers built with profile support. An older binary with the original 15-second-only reader can reject a five-second record.
 
-## Same-heartbeat retry
+## Slot-scoped retries
 
-Set `sameHeartbeatRetry: true` on an individual worker to permit a second attempt during one admitted sweep. Omission or false uses later-sweep redelivery. The receiver considers this option on attempt one, when the worker is the only enabled candidate and its attempt limit permits a second send. It retains the original ACK deadline. When time permits it can wait for absent headers through the first attempt's lease deadline. An early rejection or transport error can leave the retry for a later sweep.
+With `slotClaims: true`, `maxAttempts: 1` disables redelivery. Values 2 and 3 permit one retry on a later admitted sweep. The retry keeps the invocation ID and sends attempt header `2`. A worker that commits before losing its reply can use that ID to return its existing durable receipt.
+
+The receiver waits for lease expiry and the next-attempt time, checks for an absent slot ACK, and reserves the retry with the observed claim generation. It checks the ACK again after reservation. An ACK arriving during reservation or an unavailable second read suppresses the send and consumes the reserved attempt. The full ACK window must fit before the slot ends, both at reservation and at send time. A worker may still receive both attempts if its ACK arrives after the final check. Worker-side deduplication protects the effect in that race.
+
+## Legacy same-heartbeat retry
+
+With the legacy layout, set `sameHeartbeatRetry: true` on an individual worker to permit a second attempt during one admitted sweep. Omission or false uses later-sweep redelivery. The receiver considers this option on attempt one, when the worker is the only enabled candidate and its attempt limit permits a second send. It retains the original ACK deadline. When time permits it can wait for absent headers through the first attempt's lease deadline. An early rejection or transport error can leave the retry for a later sweep.
 
 A second send requires the original lease to have elapsed, enough time for the ACK within the current slot and work budget, and a confirmed conditional reservation for the same invocation. Contention or an uncertain reservation ends the retry. A second transport failure leaves the new claim available for normal recovery after its lease. The two-send limit applies to the entire sweep.
