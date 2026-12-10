@@ -30,3 +30,5 @@ The observer stopped after the 06:52:15 heartbeat, which had no results. It resu
 [Final census, observer ledger and minute counters (gzip JSON)](final.json.gz) · [Receiver build, hosted package hashes and warm-up evidence](startup.json)
 
 [Follow-up sweep cadence replay](sweep-cadence.md) reproduces a scheduler timing loss shared by the incident and LIVE-04 builds under healthy simulated KV.
+
+[Hosted recovery follow-up](hosted-sweep-recovery.md) tests the fresh-cursor retry against Fastly KV under a controlled stale-first-read fault.
