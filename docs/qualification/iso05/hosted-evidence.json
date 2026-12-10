@@ -1,0 +1,2330 @@
+{
+  "trial": "qa-iso05-ffe20ea2",
+  "receiverSource": "c5b72a14f8a6b2fc7666c1c9cd77416864ca907d",
+  "artifacts": {
+    "receiverWasm": "625d0caff06c1dab9bc50807bde1bd9d91cc78bdea5b358d10e6602503f714e1",
+    "workerWasm": "4f6214db7b61aa8e432d1ae4db16533410e86d89ba291bb05e9069d7d909a4c5",
+    "receiverPackage": "f593a9fe8e2080d775b26266640e9bd7425790b5236810c4f0e52380b1aeb450",
+    "workerPackage": "91601bfe86bb9d9e854a41d444bd76915254b4b03f82fad37f82bd6922dc6c37"
+  },
+  "build": {
+    "timingProfile": "five-second",
+    "resolutionMs": 5000,
+    "healthcheckTimeoutMs": 4500,
+    "responseReserveMs": 500,
+    "dispatchEnabled": true,
+    "traceDecisions": true,
+    "slotClaims": true,
+    "wasmSha256": "625d0caff06c1dab9bc50807bde1bd9d91cc78bdea5b358d10e6602503f714e1"
+  },
+  "startUtc": "2026-12-10T03:17:00Z",
+  "endUtcExclusive": "2026-12-10T03:23:00Z",
+  "periodSeconds": 30,
+  "workers": [
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+    "f",
+    "g",
+    "h"
+  ],
+  "fullWindow": {
+    "rows": [
+      {
+        "utc": "2026-12-10T03:17:00Z",
+        "received": "abcdefgh",
+        "claimed": "abcdefgh",
+        "acked": "abcdefgh"
+      },
+      {
+        "utc": "2026-12-10T03:17:30Z",
+        "received": "abefgh",
+        "claimed": "abcdefgh",
+        "acked": "abefgh"
+      },
+      {
+        "utc": "2026-12-10T03:18:00Z",
+        "received": "ef",
+        "claimed": "ef",
+        "acked": "ef"
+      },
+      {
+        "utc": "2026-12-10T03:18:30Z",
+        "received": "abgh",
+        "claimed": "abgh",
+        "acked": "abgh"
+      },
+      {
+        "utc": "2026-12-10T03:19:00Z",
+        "received": "abcdefgh",
+        "claimed": "abcdefgh",
+        "acked": "abcdefgh"
+      },
+      {
+        "utc": "2026-12-10T03:19:30Z",
+        "received": "abcdefgh",
+        "claimed": "abcdefgh",
+        "acked": "acdefgh"
+      },
+      {
+        "utc": "2026-12-10T03:20:00Z",
+        "received": "abcdefgh",
+        "claimed": "abcdefgh",
+        "acked": "abcdefgh"
+      },
+      {
+        "utc": "2026-12-10T03:20:30Z",
+        "received": "abcdefgh",
+        "claimed": "abcdefgh",
+        "acked": "abcdefgh"
+      },
+      {
+        "utc": "2026-12-10T03:21:00Z",
+        "received": "abcdefgh",
+        "claimed": "abcdefgh",
+        "acked": "acdefgh"
+      },
+      {
+        "utc": "2026-12-10T03:21:30Z",
+        "received": "abcdefgh",
+        "claimed": "abcdefgh",
+        "acked": "abcdefgh"
+      },
+      {
+        "utc": "2026-12-10T03:22:00Z",
+        "received": "abcdefgh",
+        "claimed": "abcdefgh",
+        "acked": "abcdfgh"
+      },
+      {
+        "utc": "2026-12-10T03:22:30Z",
+        "received": "abcdefgh",
+        "claimed": "abcdefgh",
+        "acked": "acdefgh"
+      }
+    ],
+    "opportunities": 96,
+    "totalReceipts": 84,
+    "allEight": 9,
+    "byWorker": {
+      "a": {
+        "receipts": 11,
+        "longestGapSlots": 1
+      },
+      "b": {
+        "receipts": 11,
+        "longestGapSlots": 1
+      },
+      "c": {
+        "receipts": 9,
+        "longestGapSlots": 3
+      },
+      "d": {
+        "receipts": 9,
+        "longestGapSlots": 3
+      },
+      "e": {
+        "receipts": 11,
+        "longestGapSlots": 1
+      },
+      "f": {
+        "receipts": 11,
+        "longestGapSlots": 1
+      },
+      "g": {
+        "receipts": 11,
+        "longestGapSlots": 1
+      },
+      "h": {
+        "receipts": 11,
+        "longestGapSlots": 1
+      }
+    },
+    "observedWorkerAttempts": {
+      "1": 84
+    },
+    "injectedFirstResponse503": [
+      {
+        "slotUtc": "2026-12-10T03:19:30Z",
+        "retrySeen": false,
+        "receiverAck": false,
+        "nextSlotReceived": true
+      },
+      {
+        "slotUtc": "2026-12-10T03:21:00Z",
+        "retrySeen": false,
+        "receiverAck": false,
+        "nextSlotReceived": true
+      },
+      {
+        "slotUtc": "2026-12-10T03:22:30Z",
+        "retrySeen": false,
+        "receiverAck": false,
+        "nextSlotReceived": null
+      }
+    ],
+    "observedExpiredArrivals": [],
+    "evidenceLimits": "A durable insert-if-absent receipt is the only worker effect. Attempt keys distinguish retry 2 from attempt 1, but collapse repeated callbacks with identical attempt numbers. Arrival times are worker-side observations."
+  },
+  "uninterrupted": {
+    "selectedAt": "2026-12-10T03:19:55Z",
+    "startUtc": "2026-12-10T03:20:00Z",
+    "endUtcExclusive": "2026-12-10T03:23:00Z",
+    "opportunities": 48,
+    "receipts": 48,
+    "allEight": 6,
+    "byWorker": {
+      "a": {
+        "receipts": 6,
+        "longestGapSlots": 0
+      },
+      "b": {
+        "receipts": 6,
+        "longestGapSlots": 0
+      },
+      "c": {
+        "receipts": 6,
+        "longestGapSlots": 0
+      },
+      "d": {
+        "receipts": 6,
+        "longestGapSlots": 0
+      },
+      "e": {
+        "receipts": 6,
+        "longestGapSlots": 0
+      },
+      "f": {
+        "receipts": 6,
+        "longestGapSlots": 0
+      },
+      "g": {
+        "receipts": 6,
+        "longestGapSlots": 0
+      },
+      "h": {
+        "receipts": 6,
+        "longestGapSlots": 0
+      }
+    }
+  },
+  "guard": {
+    "mode": "management-plane observer, listing durable worker receipts",
+    "repairWrites": 0,
+    "samples": [
+      {
+        "utc": "2026-12-10T03:16:39Z",
+        "phase": "warm",
+        "latestSlotMs": {
+          "a": 1796872560000,
+          "b": 1796872560000,
+          "c": 1796872590000,
+          "d": 1796872590000,
+          "e": 1796872590000,
+          "f": 1796872590000,
+          "g": 1796872560000,
+          "h": 1796872560000
+        }
+      },
+      {
+        "utc": "2026-12-10T03:16:42Z",
+        "phase": "observe",
+        "latestSlotMs": {
+          "a": 1796872560000,
+          "b": 1796872560000,
+          "c": 1796872590000,
+          "d": 1796872590000,
+          "e": 1796872590000,
+          "f": 1796872590000,
+          "g": 1796872560000,
+          "h": 1796872560000
+        }
+      },
+      {
+        "utc": "2026-12-10T03:17:08Z",
+        "phase": "observe",
+        "latestSlotMs": {
+          "a": 1796872590000,
+          "b": 1796872590000,
+          "c": 1796872590000,
+          "d": 1796872590000,
+          "e": 1796872620000,
+          "f": 1796872620000,
+          "g": 1796872590000,
+          "h": 1796872590000
+        }
+      },
+      {
+        "utc": "2026-12-10T03:17:34Z",
+        "phase": "supervisor-fence-observed",
+        "latestSlotMs": null
+      },
+      {
+        "utc": "2026-12-10T03:17:36Z",
+        "phase": "observe",
+        "latestSlotMs": {
+          "a": 1796872620000,
+          "b": 1796872620000,
+          "c": 1796872620000,
+          "d": 1796872620000,
+          "e": 1796872650000,
+          "f": 1796872650000,
+          "g": 1796872620000,
+          "h": 1796872620000
+        }
+      },
+      {
+        "utc": "2026-12-10T03:17:45Z",
+        "phase": "services-reactivated",
+        "latestSlotMs": null
+      },
+      {
+        "utc": "2026-12-10T03:18:02Z",
+        "phase": "observe",
+        "latestSlotMs": {
+          "a": 1796872650000,
+          "b": 1796872650000,
+          "c": 1796872620000,
+          "d": 1796872620000,
+          "e": 1796872650000,
+          "f": 1796872650000,
+          "g": 1796872650000,
+          "h": 1796872650000
+        }
+      },
+      {
+        "utc": "2026-12-10T03:18:29Z",
+        "phase": "observe",
+        "latestSlotMs": {
+          "a": 1796872650000,
+          "b": 1796872650000,
+          "c": 1796872620000,
+          "d": 1796872620000,
+          "e": 1796872680000,
+          "f": 1796872680000,
+          "g": 1796872650000,
+          "h": 1796872650000
+        }
+      },
+      {
+        "utc": "2026-12-10T03:18:55Z",
+        "phase": "observe",
+        "latestSlotMs": {
+          "a": 1796872650000,
+          "b": 1796872650000,
+          "c": 1796872620000,
+          "d": 1796872620000,
+          "e": 1796872680000,
+          "f": 1796872680000,
+          "g": 1796872710000,
+          "h": 1796872710000
+        }
+      },
+      {
+        "utc": "2026-12-10T03:19:23Z",
+        "phase": "observe",
+        "latestSlotMs": {
+          "a": 1796872710000,
+          "b": 1796872710000,
+          "c": 1796872740000,
+          "d": 1796872740000,
+          "e": 1796872740000,
+          "f": 1796872740000,
+          "g": 1796872740000,
+          "h": 1796872740000
+        }
+      },
+      {
+        "utc": "2026-12-10T03:19:51Z",
+        "phase": "observe",
+        "latestSlotMs": {
+          "a": 1796872740000,
+          "b": 1796872740000,
+          "c": 1796872770000,
+          "d": 1796872770000,
+          "e": 1796872770000,
+          "f": 1796872770000,
+          "g": 1796872770000,
+          "h": 1796872770000
+        }
+      },
+      {
+        "utc": "2026-12-10T03:20:17Z",
+        "phase": "observe",
+        "latestSlotMs": {
+          "a": 1796872770000,
+          "b": 1796872770000,
+          "c": 1796872770000,
+          "d": 1796872770000,
+          "e": 1796872800000,
+          "f": 1796872800000,
+          "g": 1796872800000,
+          "h": 1796872800000
+        }
+      },
+      {
+        "utc": "2026-12-10T03:20:44Z",
+        "phase": "observe",
+        "latestSlotMs": {
+          "a": 1796872800000,
+          "b": 1796872800000,
+          "c": 1796872800000,
+          "d": 1796872800000,
+          "e": 1796872830000,
+          "f": 1796872830000,
+          "g": 1796872830000,
+          "h": 1796872830000
+        }
+      },
+      {
+        "utc": "2026-12-10T03:21:11Z",
+        "phase": "observe",
+        "latestSlotMs": {
+          "a": 1796872830000,
+          "b": 1796872830000,
+          "c": 1796872830000,
+          "d": 1796872830000,
+          "e": 1796872860000,
+          "f": 1796872860000,
+          "g": 1796872830000,
+          "h": 1796872860000
+        }
+      },
+      {
+        "utc": "2026-12-10T03:21:37Z",
+        "phase": "observe",
+        "latestSlotMs": {
+          "a": 1796872860000,
+          "b": 1796872860000,
+          "c": 1796872860000,
+          "d": 1796872860000,
+          "e": 1796872890000,
+          "f": 1796872890000,
+          "g": 1796872860000,
+          "h": 1796872860000
+        }
+      },
+      {
+        "utc": "2026-12-10T03:22:04Z",
+        "phase": "observe",
+        "latestSlotMs": {
+          "a": 1796872890000,
+          "b": 1796872890000,
+          "c": 1796872890000,
+          "d": 1796872890000,
+          "e": 1796872890000,
+          "f": 1796872890000,
+          "g": 1796872890000,
+          "h": 1796872890000
+        }
+      },
+      {
+        "utc": "2026-12-10T03:22:30Z",
+        "phase": "observe",
+        "latestSlotMs": {
+          "a": 1796872920000,
+          "b": 1796872920000,
+          "c": 1796872920000,
+          "d": 1796872920000,
+          "e": 1796872920000,
+          "f": 1796872920000,
+          "g": 1796872920000,
+          "h": 1796872920000
+        }
+      },
+      {
+        "utc": "2026-12-10T03:22:58Z",
+        "phase": "observe",
+        "latestSlotMs": {
+          "a": 1796872950000,
+          "b": 1796872950000,
+          "c": 1796872950000,
+          "d": 1796872950000,
+          "e": 1796872950000,
+          "f": 1796872950000,
+          "g": 1796872950000,
+          "h": 1796872950000
+        }
+      }
+    ]
+  },
+  "platformMetrics": {
+    "receiver": {
+      "observedMinutes": 6,
+      "missingMinutes": [],
+      "computeRequests": 91,
+      "activeCpuMs": 1548.275,
+      "activeCpuMsPerRequest": 17.014,
+      "rows": [
+        {
+          "compute_execution_time_ms": 273.514,
+          "compute_requests": 17,
+          "timestamp": "2026-12-10T03:17:00Z"
+        },
+        {
+          "compute_execution_time_ms": 91.665,
+          "compute_requests": 6,
+          "timestamp": "2026-12-10T03:18:00Z"
+        },
+        {
+          "compute_execution_time_ms": 264.816,
+          "compute_requests": 18,
+          "timestamp": "2026-12-10T03:19:00Z"
+        },
+        {
+          "compute_execution_time_ms": 290.193,
+          "compute_requests": 16,
+          "timestamp": "2026-12-10T03:20:00Z"
+        },
+        {
+          "compute_execution_time_ms": 306.843,
+          "compute_requests": 18,
+          "timestamp": "2026-12-10T03:21:00Z"
+        },
+        {
+          "compute_execution_time_ms": 321.244,
+          "compute_requests": 16,
+          "timestamp": "2026-12-10T03:22:00Z"
+        }
+      ]
+    },
+    "worker": {
+      "observedMinutes": 6,
+      "missingMinutes": [],
+      "computeRequests": 84,
+      "activeCpuMs": 490.786,
+      "activeCpuMsPerRequest": 5.8427,
+      "rows": [
+        {
+          "compute_execution_time_ms": 78.536,
+          "compute_requests": 14,
+          "timestamp": "2026-12-10T03:17:00Z"
+        },
+        {
+          "compute_execution_time_ms": 41.181,
+          "compute_requests": 6,
+          "timestamp": "2026-12-10T03:18:00Z"
+        },
+        {
+          "compute_execution_time_ms": 75.534,
+          "compute_requests": 16,
+          "timestamp": "2026-12-10T03:19:00Z"
+        },
+        {
+          "compute_execution_time_ms": 79.984,
+          "compute_requests": 16,
+          "timestamp": "2026-12-10T03:20:00Z"
+        },
+        {
+          "compute_execution_time_ms": 88.322,
+          "compute_requests": 16,
+          "timestamp": "2026-12-10T03:21:00Z"
+        },
+        {
+          "compute_execution_time_ms": 127.229,
+          "compute_requests": 16,
+          "timestamp": "2026-12-10T03:22:00Z"
+        }
+      ]
+    }
+  },
+  "platformMetricsEndpoint": "/metrics/v2/platform/entities/{service_id}/minutely",
+  "seedAndFence": {
+    "activeVersions": {
+      "entry": null,
+      "receiver": null,
+      "worker": null
+    },
+    "firstSnapshot": {
+      "sweep": {
+        "version": 1,
+        "nextSweepAtMs": 1796873016005,
+        "nextWorkerIndex": 0,
+        "rotation": 120
+      },
+      "receiptItems": 222,
+      "stateItems": 221
+    },
+    "secondSnapshot": {
+      "sweep": {
+        "version": 1,
+        "nextSweepAtMs": 1796873016005,
+        "nextWorkerIndex": 0,
+        "rotation": 120
+      },
+      "receiptItems": 222,
+      "stateItems": 221
+    },
+    "quiet": true,
+    "legacySeedPreserved": true,
+    "checkedAt": "2026-12-10T03:25:57Z"
+  },
+  "cutoffNotes": "Supervisor prefix filtering failed during warm-up. Its original process shut down version 1 after a replacement observer started. The three services were reactivated during the original window. Both windows exclude warm-up.",
+  "receiverStdoutLiteralDecisionMarkers": 0,
+  "workerStdoutLiteralCallbackMarkers": 1,
+  "workerReceiptsAndAttempts": [
+    {
+      "key": "audit/a:slot:1796872620000/1",
+      "version": 1,
+      "runId": "a:slot:1796872620000",
+      "worker": "a",
+      "scheduledForMs": 1796872620000,
+      "arrivedAtMs": 1796872640060,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/a:slot:1796872650000/1",
+      "version": 1,
+      "runId": "a:slot:1796872650000",
+      "worker": "a",
+      "scheduledForMs": 1796872650000,
+      "arrivedAtMs": 1796872667693,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/a:slot:1796872710000/1",
+      "version": 1,
+      "runId": "a:slot:1796872710000",
+      "worker": "a",
+      "scheduledForMs": 1796872710000,
+      "arrivedAtMs": 1796872737337,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/a:slot:1796872740000/1",
+      "version": 1,
+      "runId": "a:slot:1796872740000",
+      "worker": "a",
+      "scheduledForMs": 1796872740000,
+      "arrivedAtMs": 1796872764642,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/a:slot:1796872770000/1",
+      "version": 1,
+      "runId": "a:slot:1796872770000",
+      "worker": "a",
+      "scheduledForMs": 1796872770000,
+      "arrivedAtMs": 1796872794260,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/a:slot:1796872800000/1",
+      "version": 1,
+      "runId": "a:slot:1796872800000",
+      "worker": "a",
+      "scheduledForMs": 1796872800000,
+      "arrivedAtMs": 1796872820526,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/a:slot:1796872830000/1",
+      "version": 1,
+      "runId": "a:slot:1796872830000",
+      "worker": "a",
+      "scheduledForMs": 1796872830000,
+      "arrivedAtMs": 1796872849551,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/a:slot:1796872860000/1",
+      "version": 1,
+      "runId": "a:slot:1796872860000",
+      "worker": "a",
+      "scheduledForMs": 1796872860000,
+      "arrivedAtMs": 1796872877957,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/a:slot:1796872890000/1",
+      "version": 1,
+      "runId": "a:slot:1796872890000",
+      "worker": "a",
+      "scheduledForMs": 1796872890000,
+      "arrivedAtMs": 1796872907130,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/a:slot:1796872920000/1",
+      "version": 1,
+      "runId": "a:slot:1796872920000",
+      "worker": "a",
+      "scheduledForMs": 1796872920000,
+      "arrivedAtMs": 1796872933029,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/a:slot:1796872950000/1",
+      "version": 1,
+      "runId": "a:slot:1796872950000",
+      "worker": "a",
+      "scheduledForMs": 1796872950000,
+      "arrivedAtMs": 1796872963389,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/b:slot:1796872620000/1",
+      "version": 1,
+      "runId": "b:slot:1796872620000",
+      "worker": "b",
+      "scheduledForMs": 1796872620000,
+      "arrivedAtMs": 1796872639292,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/b:slot:1796872650000/1",
+      "version": 1,
+      "runId": "b:slot:1796872650000",
+      "worker": "b",
+      "scheduledForMs": 1796872650000,
+      "arrivedAtMs": 1796872668488,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/b:slot:1796872710000/1",
+      "version": 1,
+      "runId": "b:slot:1796872710000",
+      "worker": "b",
+      "scheduledForMs": 1796872710000,
+      "arrivedAtMs": 1796872736400,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/b:slot:1796872740000/1",
+      "version": 1,
+      "runId": "b:slot:1796872740000",
+      "worker": "b",
+      "scheduledForMs": 1796872740000,
+      "arrivedAtMs": 1796872765412,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/b:slot:1796872770000/1",
+      "version": 1,
+      "runId": "b:slot:1796872770000",
+      "worker": "b",
+      "scheduledForMs": 1796872770000,
+      "arrivedAtMs": 1796872793297,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/b:slot:1796872800000/1",
+      "version": 1,
+      "runId": "b:slot:1796872800000",
+      "worker": "b",
+      "scheduledForMs": 1796872800000,
+      "arrivedAtMs": 1796872821294,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/b:slot:1796872830000/1",
+      "version": 1,
+      "runId": "b:slot:1796872830000",
+      "worker": "b",
+      "scheduledForMs": 1796872830000,
+      "arrivedAtMs": 1796872848271,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/b:slot:1796872860000/1",
+      "version": 1,
+      "runId": "b:slot:1796872860000",
+      "worker": "b",
+      "scheduledForMs": 1796872860000,
+      "arrivedAtMs": 1796872878698,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/b:slot:1796872890000/1",
+      "version": 1,
+      "runId": "b:slot:1796872890000",
+      "worker": "b",
+      "scheduledForMs": 1796872890000,
+      "arrivedAtMs": 1796872906304,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/b:slot:1796872920000/1",
+      "version": 1,
+      "runId": "b:slot:1796872920000",
+      "worker": "b",
+      "scheduledForMs": 1796872920000,
+      "arrivedAtMs": 1796872933922,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/b:slot:1796872950000/1",
+      "version": 1,
+      "runId": "b:slot:1796872950000",
+      "worker": "b",
+      "scheduledForMs": 1796872950000,
+      "arrivedAtMs": 1796872962360,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/c:slot:1796872620000/1",
+      "version": 1,
+      "runId": "c:slot:1796872620000",
+      "worker": "c",
+      "scheduledForMs": 1796872620000,
+      "arrivedAtMs": 1796872647035,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/c:slot:1796872740000/1",
+      "version": 1,
+      "runId": "c:slot:1796872740000",
+      "worker": "c",
+      "scheduledForMs": 1796872740000,
+      "arrivedAtMs": 1796872744365,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/c:slot:1796872770000/1",
+      "version": 1,
+      "runId": "c:slot:1796872770000",
+      "worker": "c",
+      "scheduledForMs": 1796872770000,
+      "arrivedAtMs": 1796872771665,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/c:slot:1796872800000/1",
+      "version": 1,
+      "runId": "c:slot:1796872800000",
+      "worker": "c",
+      "scheduledForMs": 1796872800000,
+      "arrivedAtMs": 1796872827580,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/c:slot:1796872830000/1",
+      "version": 1,
+      "runId": "c:slot:1796872830000",
+      "worker": "c",
+      "scheduledForMs": 1796872830000,
+      "arrivedAtMs": 1796872857480,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/c:slot:1796872860000/1",
+      "version": 1,
+      "runId": "c:slot:1796872860000",
+      "worker": "c",
+      "scheduledForMs": 1796872860000,
+      "arrivedAtMs": 1796872884945,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/c:slot:1796872890000/1",
+      "version": 1,
+      "runId": "c:slot:1796872890000",
+      "worker": "c",
+      "scheduledForMs": 1796872890000,
+      "arrivedAtMs": 1796872913964,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/c:slot:1796872920000/1",
+      "version": 1,
+      "runId": "c:slot:1796872920000",
+      "worker": "c",
+      "scheduledForMs": 1796872920000,
+      "arrivedAtMs": 1796872940159,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/c:slot:1796872950000/1",
+      "version": 1,
+      "runId": "c:slot:1796872950000",
+      "worker": "c",
+      "scheduledForMs": 1796872950000,
+      "arrivedAtMs": 1796872970316,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/d:slot:1796872620000/1",
+      "version": 1,
+      "runId": "d:slot:1796872620000",
+      "worker": "d",
+      "scheduledForMs": 1796872620000,
+      "arrivedAtMs": 1796872646195,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/d:slot:1796872740000/1",
+      "version": 1,
+      "runId": "d:slot:1796872740000",
+      "worker": "d",
+      "scheduledForMs": 1796872740000,
+      "arrivedAtMs": 1796872743582,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/d:slot:1796872770000/1",
+      "version": 1,
+      "runId": "d:slot:1796872770000",
+      "worker": "d",
+      "scheduledForMs": 1796872770000,
+      "arrivedAtMs": 1796872772549,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/d:slot:1796872800000/1",
+      "version": 1,
+      "runId": "d:slot:1796872800000",
+      "worker": "d",
+      "scheduledForMs": 1796872800000,
+      "arrivedAtMs": 1796872828722,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/d:slot:1796872830000/1",
+      "version": 1,
+      "runId": "d:slot:1796872830000",
+      "worker": "d",
+      "scheduledForMs": 1796872830000,
+      "arrivedAtMs": 1796872856768,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/d:slot:1796872860000/1",
+      "version": 1,
+      "runId": "d:slot:1796872860000",
+      "worker": "d",
+      "scheduledForMs": 1796872860000,
+      "arrivedAtMs": 1796872885682,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/d:slot:1796872890000/1",
+      "version": 1,
+      "runId": "d:slot:1796872890000",
+      "worker": "d",
+      "scheduledForMs": 1796872890000,
+      "arrivedAtMs": 1796872913222,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/d:slot:1796872920000/1",
+      "version": 1,
+      "runId": "d:slot:1796872920000",
+      "worker": "d",
+      "scheduledForMs": 1796872920000,
+      "arrivedAtMs": 1796872941062,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/d:slot:1796872950000/1",
+      "version": 1,
+      "runId": "d:slot:1796872950000",
+      "worker": "d",
+      "scheduledForMs": 1796872950000,
+      "arrivedAtMs": 1796872969547,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/e:slot:1796872620000/1",
+      "version": 1,
+      "runId": "e:slot:1796872620000",
+      "worker": "e",
+      "scheduledForMs": 1796872620000,
+      "arrivedAtMs": 1796872625139,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/e:slot:1796872650000/1",
+      "version": 1,
+      "runId": "e:slot:1796872650000",
+      "worker": "e",
+      "scheduledForMs": 1796872650000,
+      "arrivedAtMs": 1796872654443,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/e:slot:1796872680000/1",
+      "version": 1,
+      "runId": "e:slot:1796872680000",
+      "worker": "e",
+      "scheduledForMs": 1796872680000,
+      "arrivedAtMs": 1796872691457,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/e:slot:1796872740000/1",
+      "version": 1,
+      "runId": "e:slot:1796872740000",
+      "worker": "e",
+      "scheduledForMs": 1796872740000,
+      "arrivedAtMs": 1796872751759,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/e:slot:1796872770000/1",
+      "version": 1,
+      "runId": "e:slot:1796872770000",
+      "worker": "e",
+      "scheduledForMs": 1796872770000,
+      "arrivedAtMs": 1796872779161,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/e:slot:1796872800000/1",
+      "version": 1,
+      "runId": "e:slot:1796872800000",
+      "worker": "e",
+      "scheduledForMs": 1796872800000,
+      "arrivedAtMs": 1796872807341,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/e:slot:1796872830000/1",
+      "version": 1,
+      "runId": "e:slot:1796872830000",
+      "worker": "e",
+      "scheduledForMs": 1796872830000,
+      "arrivedAtMs": 1796872834812,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/e:slot:1796872860000/1",
+      "version": 1,
+      "runId": "e:slot:1796872860000",
+      "worker": "e",
+      "scheduledForMs": 1796872860000,
+      "arrivedAtMs": 1796872864430,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/e:slot:1796872890000/1",
+      "version": 1,
+      "runId": "e:slot:1796872890000",
+      "worker": "e",
+      "scheduledForMs": 1796872890000,
+      "arrivedAtMs": 1796872892149,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/e:slot:1796872920000/1",
+      "version": 1,
+      "runId": "e:slot:1796872920000",
+      "worker": "e",
+      "scheduledForMs": 1796872920000,
+      "arrivedAtMs": 1796872948150,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/e:slot:1796872950000/1",
+      "version": 1,
+      "runId": "e:slot:1796872950000",
+      "worker": "e",
+      "scheduledForMs": 1796872950000,
+      "arrivedAtMs": 1796872977246,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/f:slot:1796872620000/1",
+      "version": 1,
+      "runId": "f:slot:1796872620000",
+      "worker": "f",
+      "scheduledForMs": 1796872620000,
+      "arrivedAtMs": 1796872626066,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/f:slot:1796872650000/1",
+      "version": 1,
+      "runId": "f:slot:1796872650000",
+      "worker": "f",
+      "scheduledForMs": 1796872650000,
+      "arrivedAtMs": 1796872653259,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/f:slot:1796872680000/1",
+      "version": 1,
+      "runId": "f:slot:1796872680000",
+      "worker": "f",
+      "scheduledForMs": 1796872680000,
+      "arrivedAtMs": 1796872692258,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/f:slot:1796872740000/1",
+      "version": 1,
+      "runId": "f:slot:1796872740000",
+      "worker": "f",
+      "scheduledForMs": 1796872740000,
+      "arrivedAtMs": 1796872750686,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/f:slot:1796872770000/1",
+      "version": 1,
+      "runId": "f:slot:1796872770000",
+      "worker": "f",
+      "scheduledForMs": 1796872770000,
+      "arrivedAtMs": 1796872780229,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/f:slot:1796872800000/1",
+      "version": 1,
+      "runId": "f:slot:1796872800000",
+      "worker": "f",
+      "scheduledForMs": 1796872800000,
+      "arrivedAtMs": 1796872806496,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/f:slot:1796872830000/1",
+      "version": 1,
+      "runId": "f:slot:1796872830000",
+      "worker": "f",
+      "scheduledForMs": 1796872830000,
+      "arrivedAtMs": 1796872835575,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/f:slot:1796872860000/1",
+      "version": 1,
+      "runId": "f:slot:1796872860000",
+      "worker": "f",
+      "scheduledForMs": 1796872860000,
+      "arrivedAtMs": 1796872863605,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/f:slot:1796872890000/1",
+      "version": 1,
+      "runId": "f:slot:1796872890000",
+      "worker": "f",
+      "scheduledForMs": 1796872890000,
+      "arrivedAtMs": 1796872892992,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/f:slot:1796872920000/1",
+      "version": 1,
+      "runId": "f:slot:1796872920000",
+      "worker": "f",
+      "scheduledForMs": 1796872920000,
+      "arrivedAtMs": 1796872948837,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/f:slot:1796872950000/1",
+      "version": 1,
+      "runId": "f:slot:1796872950000",
+      "worker": "f",
+      "scheduledForMs": 1796872950000,
+      "arrivedAtMs": 1796872976452,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/g:slot:1796872620000/1",
+      "version": 1,
+      "runId": "g:slot:1796872620000",
+      "worker": "g",
+      "scheduledForMs": 1796872620000,
+      "arrivedAtMs": 1796872632175,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/g:slot:1796872650000/1",
+      "version": 1,
+      "runId": "g:slot:1796872650000",
+      "worker": "g",
+      "scheduledForMs": 1796872650000,
+      "arrivedAtMs": 1796872661510,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/g:slot:1796872710000/1",
+      "version": 1,
+      "runId": "g:slot:1796872710000",
+      "worker": "g",
+      "scheduledForMs": 1796872710000,
+      "arrivedAtMs": 1796872729117,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/g:slot:1796872740000/1",
+      "version": 1,
+      "runId": "g:slot:1796872740000",
+      "worker": "g",
+      "scheduledForMs": 1796872740000,
+      "arrivedAtMs": 1796872758583,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/g:slot:1796872770000/1",
+      "version": 1,
+      "runId": "g:slot:1796872770000",
+      "worker": "g",
+      "scheduledForMs": 1796872770000,
+      "arrivedAtMs": 1796872786338,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/g:slot:1796872800000/1",
+      "version": 1,
+      "runId": "g:slot:1796872800000",
+      "worker": "g",
+      "scheduledForMs": 1796872800000,
+      "arrivedAtMs": 1796872814441,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/g:slot:1796872830000/1",
+      "version": 1,
+      "runId": "g:slot:1796872830000",
+      "worker": "g",
+      "scheduledForMs": 1796872830000,
+      "arrivedAtMs": 1796872841626,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/g:slot:1796872860000/1",
+      "version": 1,
+      "runId": "g:slot:1796872860000",
+      "worker": "g",
+      "scheduledForMs": 1796872860000,
+      "arrivedAtMs": 1796872871755,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/g:slot:1796872890000/1",
+      "version": 1,
+      "runId": "g:slot:1796872890000",
+      "worker": "g",
+      "scheduledForMs": 1796872890000,
+      "arrivedAtMs": 1796872899248,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/g:slot:1796872920000/1",
+      "version": 1,
+      "runId": "g:slot:1796872920000",
+      "worker": "g",
+      "scheduledForMs": 1796872920000,
+      "arrivedAtMs": 1796872926836,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/g:slot:1796872950000/1",
+      "version": 1,
+      "runId": "g:slot:1796872950000",
+      "worker": "g",
+      "scheduledForMs": 1796872950000,
+      "arrivedAtMs": 1796872955477,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/h:slot:1796872620000/1",
+      "version": 1,
+      "runId": "h:slot:1796872620000",
+      "worker": "h",
+      "scheduledForMs": 1796872620000,
+      "arrivedAtMs": 1796872633152,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/h:slot:1796872650000/1",
+      "version": 1,
+      "runId": "h:slot:1796872650000",
+      "worker": "h",
+      "scheduledForMs": 1796872650000,
+      "arrivedAtMs": 1796872660637,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/h:slot:1796872710000/1",
+      "version": 1,
+      "runId": "h:slot:1796872710000",
+      "worker": "h",
+      "scheduledForMs": 1796872710000,
+      "arrivedAtMs": 1796872730049,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/h:slot:1796872740000/1",
+      "version": 1,
+      "runId": "h:slot:1796872740000",
+      "worker": "h",
+      "scheduledForMs": 1796872740000,
+      "arrivedAtMs": 1796872757849,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/h:slot:1796872770000/1",
+      "version": 1,
+      "runId": "h:slot:1796872770000",
+      "worker": "h",
+      "scheduledForMs": 1796872770000,
+      "arrivedAtMs": 1796872787180,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/h:slot:1796872800000/1",
+      "version": 1,
+      "runId": "h:slot:1796872800000",
+      "worker": "h",
+      "scheduledForMs": 1796872800000,
+      "arrivedAtMs": 1796872813616,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/h:slot:1796872830000/1",
+      "version": 1,
+      "runId": "h:slot:1796872830000",
+      "worker": "h",
+      "scheduledForMs": 1796872830000,
+      "arrivedAtMs": 1796872842393,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/h:slot:1796872860000/1",
+      "version": 1,
+      "runId": "h:slot:1796872860000",
+      "worker": "h",
+      "scheduledForMs": 1796872860000,
+      "arrivedAtMs": 1796872870926,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/h:slot:1796872890000/1",
+      "version": 1,
+      "runId": "h:slot:1796872890000",
+      "worker": "h",
+      "scheduledForMs": 1796872890000,
+      "arrivedAtMs": 1796872900033,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/h:slot:1796872920000/1",
+      "version": 1,
+      "runId": "h:slot:1796872920000",
+      "worker": "h",
+      "scheduledForMs": 1796872920000,
+      "arrivedAtMs": 1796872926062,
+      "attempt": "1"
+    },
+    {
+      "key": "audit/h:slot:1796872950000/1",
+      "version": 1,
+      "runId": "h:slot:1796872950000",
+      "worker": "h",
+      "scheduledForMs": 1796872950000,
+      "arrivedAtMs": 1796872956235,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/a:slot:1796872620000",
+      "version": 1,
+      "runId": "a:slot:1796872620000",
+      "worker": "a",
+      "scheduledForMs": 1796872620000,
+      "arrivedAtMs": 1796872640060,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/a:slot:1796872650000",
+      "version": 1,
+      "runId": "a:slot:1796872650000",
+      "worker": "a",
+      "scheduledForMs": 1796872650000,
+      "arrivedAtMs": 1796872667693,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/a:slot:1796872710000",
+      "version": 1,
+      "runId": "a:slot:1796872710000",
+      "worker": "a",
+      "scheduledForMs": 1796872710000,
+      "arrivedAtMs": 1796872737337,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/a:slot:1796872740000",
+      "version": 1,
+      "runId": "a:slot:1796872740000",
+      "worker": "a",
+      "scheduledForMs": 1796872740000,
+      "arrivedAtMs": 1796872764642,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/a:slot:1796872770000",
+      "version": 1,
+      "runId": "a:slot:1796872770000",
+      "worker": "a",
+      "scheduledForMs": 1796872770000,
+      "arrivedAtMs": 1796872794260,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/a:slot:1796872800000",
+      "version": 1,
+      "runId": "a:slot:1796872800000",
+      "worker": "a",
+      "scheduledForMs": 1796872800000,
+      "arrivedAtMs": 1796872820526,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/a:slot:1796872830000",
+      "version": 1,
+      "runId": "a:slot:1796872830000",
+      "worker": "a",
+      "scheduledForMs": 1796872830000,
+      "arrivedAtMs": 1796872849551,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/a:slot:1796872860000",
+      "version": 1,
+      "runId": "a:slot:1796872860000",
+      "worker": "a",
+      "scheduledForMs": 1796872860000,
+      "arrivedAtMs": 1796872877957,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/a:slot:1796872890000",
+      "version": 1,
+      "runId": "a:slot:1796872890000",
+      "worker": "a",
+      "scheduledForMs": 1796872890000,
+      "arrivedAtMs": 1796872907130,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/a:slot:1796872920000",
+      "version": 1,
+      "runId": "a:slot:1796872920000",
+      "worker": "a",
+      "scheduledForMs": 1796872920000,
+      "arrivedAtMs": 1796872933029,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/a:slot:1796872950000",
+      "version": 1,
+      "runId": "a:slot:1796872950000",
+      "worker": "a",
+      "scheduledForMs": 1796872950000,
+      "arrivedAtMs": 1796872963389,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/b:slot:1796872620000",
+      "version": 1,
+      "runId": "b:slot:1796872620000",
+      "worker": "b",
+      "scheduledForMs": 1796872620000,
+      "arrivedAtMs": 1796872639292,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/b:slot:1796872650000",
+      "version": 1,
+      "runId": "b:slot:1796872650000",
+      "worker": "b",
+      "scheduledForMs": 1796872650000,
+      "arrivedAtMs": 1796872668488,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/b:slot:1796872710000",
+      "version": 1,
+      "runId": "b:slot:1796872710000",
+      "worker": "b",
+      "scheduledForMs": 1796872710000,
+      "arrivedAtMs": 1796872736400,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/b:slot:1796872740000",
+      "version": 1,
+      "runId": "b:slot:1796872740000",
+      "worker": "b",
+      "scheduledForMs": 1796872740000,
+      "arrivedAtMs": 1796872765412,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/b:slot:1796872770000",
+      "version": 1,
+      "runId": "b:slot:1796872770000",
+      "worker": "b",
+      "scheduledForMs": 1796872770000,
+      "arrivedAtMs": 1796872793297,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/b:slot:1796872800000",
+      "version": 1,
+      "runId": "b:slot:1796872800000",
+      "worker": "b",
+      "scheduledForMs": 1796872800000,
+      "arrivedAtMs": 1796872821294,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/b:slot:1796872830000",
+      "version": 1,
+      "runId": "b:slot:1796872830000",
+      "worker": "b",
+      "scheduledForMs": 1796872830000,
+      "arrivedAtMs": 1796872848271,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/b:slot:1796872860000",
+      "version": 1,
+      "runId": "b:slot:1796872860000",
+      "worker": "b",
+      "scheduledForMs": 1796872860000,
+      "arrivedAtMs": 1796872878698,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/b:slot:1796872890000",
+      "version": 1,
+      "runId": "b:slot:1796872890000",
+      "worker": "b",
+      "scheduledForMs": 1796872890000,
+      "arrivedAtMs": 1796872906304,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/b:slot:1796872920000",
+      "version": 1,
+      "runId": "b:slot:1796872920000",
+      "worker": "b",
+      "scheduledForMs": 1796872920000,
+      "arrivedAtMs": 1796872933922,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/b:slot:1796872950000",
+      "version": 1,
+      "runId": "b:slot:1796872950000",
+      "worker": "b",
+      "scheduledForMs": 1796872950000,
+      "arrivedAtMs": 1796872962360,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/c:slot:1796872620000",
+      "version": 1,
+      "runId": "c:slot:1796872620000",
+      "worker": "c",
+      "scheduledForMs": 1796872620000,
+      "arrivedAtMs": 1796872647035,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/c:slot:1796872740000",
+      "version": 1,
+      "runId": "c:slot:1796872740000",
+      "worker": "c",
+      "scheduledForMs": 1796872740000,
+      "arrivedAtMs": 1796872744365,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/c:slot:1796872770000",
+      "version": 1,
+      "runId": "c:slot:1796872770000",
+      "worker": "c",
+      "scheduledForMs": 1796872770000,
+      "arrivedAtMs": 1796872771665,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/c:slot:1796872800000",
+      "version": 1,
+      "runId": "c:slot:1796872800000",
+      "worker": "c",
+      "scheduledForMs": 1796872800000,
+      "arrivedAtMs": 1796872827580,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/c:slot:1796872830000",
+      "version": 1,
+      "runId": "c:slot:1796872830000",
+      "worker": "c",
+      "scheduledForMs": 1796872830000,
+      "arrivedAtMs": 1796872857480,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/c:slot:1796872860000",
+      "version": 1,
+      "runId": "c:slot:1796872860000",
+      "worker": "c",
+      "scheduledForMs": 1796872860000,
+      "arrivedAtMs": 1796872884945,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/c:slot:1796872890000",
+      "version": 1,
+      "runId": "c:slot:1796872890000",
+      "worker": "c",
+      "scheduledForMs": 1796872890000,
+      "arrivedAtMs": 1796872913964,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/c:slot:1796872920000",
+      "version": 1,
+      "runId": "c:slot:1796872920000",
+      "worker": "c",
+      "scheduledForMs": 1796872920000,
+      "arrivedAtMs": 1796872940159,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/c:slot:1796872950000",
+      "version": 1,
+      "runId": "c:slot:1796872950000",
+      "worker": "c",
+      "scheduledForMs": 1796872950000,
+      "arrivedAtMs": 1796872970316,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/d:slot:1796872620000",
+      "version": 1,
+      "runId": "d:slot:1796872620000",
+      "worker": "d",
+      "scheduledForMs": 1796872620000,
+      "arrivedAtMs": 1796872646195,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/d:slot:1796872740000",
+      "version": 1,
+      "runId": "d:slot:1796872740000",
+      "worker": "d",
+      "scheduledForMs": 1796872740000,
+      "arrivedAtMs": 1796872743582,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/d:slot:1796872770000",
+      "version": 1,
+      "runId": "d:slot:1796872770000",
+      "worker": "d",
+      "scheduledForMs": 1796872770000,
+      "arrivedAtMs": 1796872772549,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/d:slot:1796872800000",
+      "version": 1,
+      "runId": "d:slot:1796872800000",
+      "worker": "d",
+      "scheduledForMs": 1796872800000,
+      "arrivedAtMs": 1796872828722,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/d:slot:1796872830000",
+      "version": 1,
+      "runId": "d:slot:1796872830000",
+      "worker": "d",
+      "scheduledForMs": 1796872830000,
+      "arrivedAtMs": 1796872856768,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/d:slot:1796872860000",
+      "version": 1,
+      "runId": "d:slot:1796872860000",
+      "worker": "d",
+      "scheduledForMs": 1796872860000,
+      "arrivedAtMs": 1796872885682,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/d:slot:1796872890000",
+      "version": 1,
+      "runId": "d:slot:1796872890000",
+      "worker": "d",
+      "scheduledForMs": 1796872890000,
+      "arrivedAtMs": 1796872913222,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/d:slot:1796872920000",
+      "version": 1,
+      "runId": "d:slot:1796872920000",
+      "worker": "d",
+      "scheduledForMs": 1796872920000,
+      "arrivedAtMs": 1796872941062,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/d:slot:1796872950000",
+      "version": 1,
+      "runId": "d:slot:1796872950000",
+      "worker": "d",
+      "scheduledForMs": 1796872950000,
+      "arrivedAtMs": 1796872969547,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/e:slot:1796872620000",
+      "version": 1,
+      "runId": "e:slot:1796872620000",
+      "worker": "e",
+      "scheduledForMs": 1796872620000,
+      "arrivedAtMs": 1796872625139,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/e:slot:1796872650000",
+      "version": 1,
+      "runId": "e:slot:1796872650000",
+      "worker": "e",
+      "scheduledForMs": 1796872650000,
+      "arrivedAtMs": 1796872654443,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/e:slot:1796872680000",
+      "version": 1,
+      "runId": "e:slot:1796872680000",
+      "worker": "e",
+      "scheduledForMs": 1796872680000,
+      "arrivedAtMs": 1796872691457,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/e:slot:1796872740000",
+      "version": 1,
+      "runId": "e:slot:1796872740000",
+      "worker": "e",
+      "scheduledForMs": 1796872740000,
+      "arrivedAtMs": 1796872751759,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/e:slot:1796872770000",
+      "version": 1,
+      "runId": "e:slot:1796872770000",
+      "worker": "e",
+      "scheduledForMs": 1796872770000,
+      "arrivedAtMs": 1796872779161,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/e:slot:1796872800000",
+      "version": 1,
+      "runId": "e:slot:1796872800000",
+      "worker": "e",
+      "scheduledForMs": 1796872800000,
+      "arrivedAtMs": 1796872807341,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/e:slot:1796872830000",
+      "version": 1,
+      "runId": "e:slot:1796872830000",
+      "worker": "e",
+      "scheduledForMs": 1796872830000,
+      "arrivedAtMs": 1796872834812,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/e:slot:1796872860000",
+      "version": 1,
+      "runId": "e:slot:1796872860000",
+      "worker": "e",
+      "scheduledForMs": 1796872860000,
+      "arrivedAtMs": 1796872864430,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/e:slot:1796872890000",
+      "version": 1,
+      "runId": "e:slot:1796872890000",
+      "worker": "e",
+      "scheduledForMs": 1796872890000,
+      "arrivedAtMs": 1796872892149,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/e:slot:1796872920000",
+      "version": 1,
+      "runId": "e:slot:1796872920000",
+      "worker": "e",
+      "scheduledForMs": 1796872920000,
+      "arrivedAtMs": 1796872948150,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/e:slot:1796872950000",
+      "version": 1,
+      "runId": "e:slot:1796872950000",
+      "worker": "e",
+      "scheduledForMs": 1796872950000,
+      "arrivedAtMs": 1796872977246,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/f:slot:1796872620000",
+      "version": 1,
+      "runId": "f:slot:1796872620000",
+      "worker": "f",
+      "scheduledForMs": 1796872620000,
+      "arrivedAtMs": 1796872626066,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/f:slot:1796872650000",
+      "version": 1,
+      "runId": "f:slot:1796872650000",
+      "worker": "f",
+      "scheduledForMs": 1796872650000,
+      "arrivedAtMs": 1796872653259,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/f:slot:1796872680000",
+      "version": 1,
+      "runId": "f:slot:1796872680000",
+      "worker": "f",
+      "scheduledForMs": 1796872680000,
+      "arrivedAtMs": 1796872692258,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/f:slot:1796872740000",
+      "version": 1,
+      "runId": "f:slot:1796872740000",
+      "worker": "f",
+      "scheduledForMs": 1796872740000,
+      "arrivedAtMs": 1796872750686,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/f:slot:1796872770000",
+      "version": 1,
+      "runId": "f:slot:1796872770000",
+      "worker": "f",
+      "scheduledForMs": 1796872770000,
+      "arrivedAtMs": 1796872780229,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/f:slot:1796872800000",
+      "version": 1,
+      "runId": "f:slot:1796872800000",
+      "worker": "f",
+      "scheduledForMs": 1796872800000,
+      "arrivedAtMs": 1796872806496,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/f:slot:1796872830000",
+      "version": 1,
+      "runId": "f:slot:1796872830000",
+      "worker": "f",
+      "scheduledForMs": 1796872830000,
+      "arrivedAtMs": 1796872835575,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/f:slot:1796872860000",
+      "version": 1,
+      "runId": "f:slot:1796872860000",
+      "worker": "f",
+      "scheduledForMs": 1796872860000,
+      "arrivedAtMs": 1796872863605,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/f:slot:1796872890000",
+      "version": 1,
+      "runId": "f:slot:1796872890000",
+      "worker": "f",
+      "scheduledForMs": 1796872890000,
+      "arrivedAtMs": 1796872892992,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/f:slot:1796872920000",
+      "version": 1,
+      "runId": "f:slot:1796872920000",
+      "worker": "f",
+      "scheduledForMs": 1796872920000,
+      "arrivedAtMs": 1796872948837,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/f:slot:1796872950000",
+      "version": 1,
+      "runId": "f:slot:1796872950000",
+      "worker": "f",
+      "scheduledForMs": 1796872950000,
+      "arrivedAtMs": 1796872976452,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/g:slot:1796872620000",
+      "version": 1,
+      "runId": "g:slot:1796872620000",
+      "worker": "g",
+      "scheduledForMs": 1796872620000,
+      "arrivedAtMs": 1796872632175,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/g:slot:1796872650000",
+      "version": 1,
+      "runId": "g:slot:1796872650000",
+      "worker": "g",
+      "scheduledForMs": 1796872650000,
+      "arrivedAtMs": 1796872661510,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/g:slot:1796872710000",
+      "version": 1,
+      "runId": "g:slot:1796872710000",
+      "worker": "g",
+      "scheduledForMs": 1796872710000,
+      "arrivedAtMs": 1796872729117,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/g:slot:1796872740000",
+      "version": 1,
+      "runId": "g:slot:1796872740000",
+      "worker": "g",
+      "scheduledForMs": 1796872740000,
+      "arrivedAtMs": 1796872758583,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/g:slot:1796872770000",
+      "version": 1,
+      "runId": "g:slot:1796872770000",
+      "worker": "g",
+      "scheduledForMs": 1796872770000,
+      "arrivedAtMs": 1796872786338,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/g:slot:1796872800000",
+      "version": 1,
+      "runId": "g:slot:1796872800000",
+      "worker": "g",
+      "scheduledForMs": 1796872800000,
+      "arrivedAtMs": 1796872814441,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/g:slot:1796872830000",
+      "version": 1,
+      "runId": "g:slot:1796872830000",
+      "worker": "g",
+      "scheduledForMs": 1796872830000,
+      "arrivedAtMs": 1796872841626,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/g:slot:1796872860000",
+      "version": 1,
+      "runId": "g:slot:1796872860000",
+      "worker": "g",
+      "scheduledForMs": 1796872860000,
+      "arrivedAtMs": 1796872871755,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/g:slot:1796872890000",
+      "version": 1,
+      "runId": "g:slot:1796872890000",
+      "worker": "g",
+      "scheduledForMs": 1796872890000,
+      "arrivedAtMs": 1796872899248,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/g:slot:1796872920000",
+      "version": 1,
+      "runId": "g:slot:1796872920000",
+      "worker": "g",
+      "scheduledForMs": 1796872920000,
+      "arrivedAtMs": 1796872926836,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/g:slot:1796872950000",
+      "version": 1,
+      "runId": "g:slot:1796872950000",
+      "worker": "g",
+      "scheduledForMs": 1796872950000,
+      "arrivedAtMs": 1796872955477,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/h:slot:1796872620000",
+      "version": 1,
+      "runId": "h:slot:1796872620000",
+      "worker": "h",
+      "scheduledForMs": 1796872620000,
+      "arrivedAtMs": 1796872633152,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/h:slot:1796872650000",
+      "version": 1,
+      "runId": "h:slot:1796872650000",
+      "worker": "h",
+      "scheduledForMs": 1796872650000,
+      "arrivedAtMs": 1796872660637,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/h:slot:1796872710000",
+      "version": 1,
+      "runId": "h:slot:1796872710000",
+      "worker": "h",
+      "scheduledForMs": 1796872710000,
+      "arrivedAtMs": 1796872730049,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/h:slot:1796872740000",
+      "version": 1,
+      "runId": "h:slot:1796872740000",
+      "worker": "h",
+      "scheduledForMs": 1796872740000,
+      "arrivedAtMs": 1796872757849,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/h:slot:1796872770000",
+      "version": 1,
+      "runId": "h:slot:1796872770000",
+      "worker": "h",
+      "scheduledForMs": 1796872770000,
+      "arrivedAtMs": 1796872787180,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/h:slot:1796872800000",
+      "version": 1,
+      "runId": "h:slot:1796872800000",
+      "worker": "h",
+      "scheduledForMs": 1796872800000,
+      "arrivedAtMs": 1796872813616,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/h:slot:1796872830000",
+      "version": 1,
+      "runId": "h:slot:1796872830000",
+      "worker": "h",
+      "scheduledForMs": 1796872830000,
+      "arrivedAtMs": 1796872842393,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/h:slot:1796872860000",
+      "version": 1,
+      "runId": "h:slot:1796872860000",
+      "worker": "h",
+      "scheduledForMs": 1796872860000,
+      "arrivedAtMs": 1796872870926,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/h:slot:1796872890000",
+      "version": 1,
+      "runId": "h:slot:1796872890000",
+      "worker": "h",
+      "scheduledForMs": 1796872890000,
+      "arrivedAtMs": 1796872900033,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/h:slot:1796872920000",
+      "version": 1,
+      "runId": "h:slot:1796872920000",
+      "worker": "h",
+      "scheduledForMs": 1796872920000,
+      "arrivedAtMs": 1796872926062,
+      "attempt": "1"
+    },
+    {
+      "key": "fastly-tick-fixture/h:slot:1796872950000",
+      "version": 1,
+      "runId": "h:slot:1796872950000",
+      "worker": "h",
+      "scheduledForMs": 1796872950000,
+      "arrivedAtMs": 1796872956235,
+      "attempt": "1"
+    }
+  ],
+  "supplementalWitness": {
+    "startedAt": "2026-12-10T03:26:20Z",
+    "workers": [
+      "b"
+    ],
+    "purpose": "Supplemental autonomous retry witness outside the cohort window",
+    "guardMode": "observe-only",
+    "slotUtc": "2026-12-10T03:28:30Z",
+    "claim": {
+      "version": 1,
+      "runId": "b:slot:1796873310000",
+      "scheduledForMs": 1796873310000,
+      "everyMs": 30000,
+      "status": "pending",
+      "attempts": 2,
+      "nextAttemptAtMs": 1796873322191,
+      "inFlightUntilMs": 1796873318691,
+      "droppedScheduledForMs": -1
+    },
+    "observations": {
+      "audit/b:slot:1796873310000/1": {
+        "version": 1,
+        "runId": "b:slot:1796873310000",
+        "worker": "b",
+        "scheduledForMs": 1796873310000,
+        "arrivedAtMs": 1796873311007,
+        "attempt": "1"
+      },
+      "audit/b:slot:1796873310000/2": {
+        "version": 1,
+        "runId": "b:slot:1796873310000",
+        "worker": "b",
+        "scheduledForMs": 1796873310000,
+        "arrivedAtMs": 1796873317366,
+        "attempt": "2"
+      },
+      "fastly-tick-fixture/b:slot:1796873310000": {
+        "version": 1,
+        "runId": "b:slot:1796873310000",
+        "worker": "b",
+        "scheduledForMs": 1796873310000,
+        "arrivedAtMs": 1796873311007,
+        "attempt": "1"
+      },
+      "fastly-tick-fixture/b:slot:1796873340000": {
+        "version": 1,
+        "runId": "b:slot:1796873340000",
+        "worker": "b",
+        "scheduledForMs": 1796873340000,
+        "arrivedAtMs": 1796873345231,
+        "attempt": "1"
+      }
+    },
+    "bothSlotAcksObserved": true,
+    "endUtc": "2026-12-10T03:29:41Z"
+  },
+  "finalFence": {
+    "activeVersions": {
+      "entry": null,
+      "receiver": null,
+      "worker": null
+    },
+    "firstSnapshot": {
+      "sweep": {
+        "version": 1,
+        "nextSweepAtMs": 1796873410359,
+        "nextWorkerIndex": 4,
+        "rotation": 172
+      },
+      "receiptItems": 233,
+      "stateItems": 232
+    },
+    "secondSnapshot": {
+      "sweep": {
+        "version": 1,
+        "nextSweepAtMs": 1796873410359,
+        "nextWorkerIndex": 4,
+        "rotation": 172
+      },
+      "receiptItems": 233,
+      "stateItems": 232
+    },
+    "quiet": true,
+    "legacySeedPreserved": true,
+    "checkedAt": "2026-12-10T03:31:30Z"
+  },
+  "disposition": {
+    "verifiedUtc": "2026-12-10T03:32:58Z",
+    "deleted": {
+      "entry": true,
+      "receiver": true,
+      "worker": true,
+      "secrets": true
+    },
+    "retained": [
+      "state KV",
+      "worker receipt KV"
+    ],
+    "reason": "Preserve the isolated hosted observations for independent readback."
+  },
+  "claimsWithoutAck": {
+    "fastly-tick-v2/claim/c:slot:1796872650000": {
+      "version": 1,
+      "runId": "c:slot:1796872650000",
+      "scheduledForMs": 1796872650000,
+      "everyMs": 30000,
+      "status": "pending",
+      "attempts": 1,
+      "nextAttemptAtMs": 1796872679291,
+      "inFlightUntilMs": 0,
+      "droppedScheduledForMs": -1
+    },
+    "fastly-tick-v2/claim/d:slot:1796872650000": {
+      "version": 1,
+      "runId": "d:slot:1796872650000",
+      "scheduledForMs": 1796872650000,
+      "everyMs": 30000,
+      "status": "pending",
+      "attempts": 1,
+      "nextAttemptAtMs": 1796872679963,
+      "inFlightUntilMs": 0,
+      "droppedScheduledForMs": -1
+    },
+    "fastly-tick-v2/claim/b:slot:1796872770000": {
+      "version": 1,
+      "runId": "b:slot:1796872770000",
+      "scheduledForMs": 1796872770000,
+      "everyMs": 30000,
+      "status": "pending",
+      "attempts": 1,
+      "nextAttemptAtMs": 1796872798133,
+      "inFlightUntilMs": 0,
+      "droppedScheduledForMs": -1
+    },
+    "fastly-tick-v2/claim/b:slot:1796872860000": {
+      "version": 1,
+      "runId": "b:slot:1796872860000",
+      "scheduledForMs": 1796872860000,
+      "everyMs": 30000,
+      "status": "pending",
+      "attempts": 1,
+      "nextAttemptAtMs": 1796872883546,
+      "inFlightUntilMs": 0,
+      "droppedScheduledForMs": -1
+    },
+    "fastly-tick-v2/claim/e:slot:1796872920000": {
+      "version": 1,
+      "runId": "e:slot:1796872920000",
+      "scheduledForMs": 1796872920000,
+      "everyMs": 30000,
+      "status": "pending",
+      "attempts": 1,
+      "nextAttemptAtMs": 1796872952210,
+      "inFlightUntilMs": 1796872948710,
+      "droppedScheduledForMs": -1
+    },
+    "fastly-tick-v2/claim/b:slot:1796872950000": {
+      "version": 1,
+      "runId": "b:slot:1796872950000",
+      "scheduledForMs": 1796872950000,
+      "everyMs": 30000,
+      "status": "pending",
+      "attempts": 1,
+      "nextAttemptAtMs": 1796872967182,
+      "inFlightUntilMs": 0,
+      "droppedScheduledForMs": -1
+    }
+  },
+  "initialDeactivationCheck": {
+    "activeVersions": {
+      "entry": null,
+      "receiver": null,
+      "worker": null
+    },
+    "firstSnapshot": {
+      "sweep": {
+        "version": 1,
+        "nextSweepAtMs": 1796873009207,
+        "nextWorkerIndex": 6,
+        "rotation": 118
+      },
+      "receiptItems": 222,
+      "stateItems": 221
+    },
+    "secondSnapshot": {
+      "sweep": {
+        "version": 1,
+        "nextSweepAtMs": 1796873016005,
+        "nextWorkerIndex": 0,
+        "rotation": 120
+      },
+      "receiptItems": 222,
+      "stateItems": 221
+    },
+    "quiet": false,
+    "legacySeedPreserved": true,
+    "checkedAt": "2026-12-10T03:24:26Z"
+  },
+  "sampledDecisions": [
+    {
+      "sweepMs": 1796872925384,
+      "worker": "h",
+      "position": 1,
+      "slotMs": 1796872920000,
+      "elapsedMs": 526,
+      "cutoffMs": 1500
+    },
+    {
+      "sweepMs": 1796872932347,
+      "worker": "a",
+      "position": 1,
+      "slotMs": 1796872920000,
+      "elapsedMs": 470,
+      "cutoffMs": 1500
+    },
+    {
+      "sweepMs": 1796872939423,
+      "worker": "c",
+      "position": 1,
+      "slotMs": 1796872920000,
+      "elapsedMs": 452,
+      "cutoffMs": 1500
+    },
+    {
+      "sweepMs": 1796872968930,
+      "worker": "c",
+      "position": 2,
+      "slotMs": 1796872950000,
+      "elapsedMs": 1225,
+      "cutoffMs": 2500
+    },
+    {
+      "sweepMs": 1796872975806,
+      "worker": "f",
+      "position": 1,
+      "slotMs": 1796872950000,
+      "elapsedMs": 440,
+      "cutoffMs": 1500
+    },
+    {
+      "sweepMs": 1796872975806,
+      "worker": "e",
+      "position": 2,
+      "slotMs": 1796872950000,
+      "elapsedMs": 1278,
+      "cutoffMs": 2500
+    }
+  ],
+  "stdoutNote": "Managed tail began delivering late. One-letter worker IDs redact portions of field labels. Sampled decisions use the release-pinned 12-field order, a literal position marker, numeric field checks and the fixed UTC window. Missing tail lines cannot establish that a sweep was absent."
+}

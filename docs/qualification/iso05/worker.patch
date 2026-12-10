@@ -1,0 +1,68 @@
+--- a/fixtures/worker/src/index.ts
++++ b/fixtures/worker/src/index.ts
+@@ -1,32 +1,49 @@
+ import { Pulse, type PulseRouteContext } from '@pulse-compute/pulse'
+-import { readTickSlot } from '@pulse-compute/fastly-tick/worker'
++import { readTickSlot } from './worker.js'
+ import type { Receipt } from './schemas.js'
+
+ const app = new Pulse({ auto: true })
+
+ async function tickHandler(ctx: PulseRouteContext) {
+-  const scheduledForMs = await readTickSlot(ctx, 'uptime', 'UPTIME_TICK_TOKEN')
++  let workerId = ''
++  let attempt = ''
++  const headers = ctx.req.headers
++  for (let i = 0; i < 64 && i < headers.length; i++) {
++    if (headers[i][0] === 'x-tick-invocation-id') workerId = headers[i][1][0]
++    if (headers[i][0] === 'x-tick-attempt') attempt = headers[i][1]
++  }
++  if (workerId < 'a' || workerId > 'h') return ctx.text('invalid', { status: 400 })
++  const scheduledForMs = await readTickSlot(ctx, workerId, 'UPTIME_TICK_TOKEN')
+   if (scheduledForMs === -1) return ctx.text('rejected', { status: 401 })
+   if (scheduledForMs < 0) return ctx.text('invalid invocation', { status: 400 })
+-  const runId = 'uptime:slot:' + scheduledForMs
++  const runId = workerId + ':slot:' + scheduledForMs
+
+   // This fixture's complete work is durably recording an accepted invocation.
+   // It ACKs after persistence, with no background task or implied execution queue.
+   const receipts = ctx.kv<Receipt>('receipts')
++  const clock = await ctx.time.now()
++  if (clock.status !== 'ok') return ctx.text('unavailable', {status: 503})
++  const arrivedAtMs = clock.unixEpochMs
+   const receiptKey = 'fastly-tick-fixture/' + runId
+   const claim = await receipts.insertIfAbsent(receiptKey, {
+-    version: 1, runId, worker: 'uptime', scheduledForMs: scheduledForMs,
++    version: 1, runId, worker: workerId, scheduledForMs: scheduledForMs, arrivedAtMs, attempt,
+   })
+   if (claim.status === 'conflict') {
+     const seen = await receipts.getVersioned(receiptKey)
+     if (seen.status !== 'found') return ctx.text('not accepted', { status: 503 })
+     ctx.encodeJson(seen.value, 'fixture.Receipt')
+     const value = seen.value
+-    if (value.version !== 1 || value.runId !== runId || value.worker !== 'uptime' ||
++    if (value.version !== 1 || value.runId !== runId || value.worker !== workerId ||
+         value.scheduledForMs !== scheduledForMs) return ctx.text('not accepted', { status: 503 })
+   } else if (claim.status !== 'stored') {
+     return ctx.text('not accepted', { status: 503 })
+   }
++  const audit = await receipts.insertIfAbsent('audit/' + runId + '/' + attempt, {
++    version: 1, runId, worker: workerId, scheduledForMs, arrivedAtMs, attempt,
++  })
++  if (audit.status !== 'stored' && audit.status !== 'conflict') return ctx.text('audit unavailable', {status: 503})
++  // Withhold the first ACK after durable acceptance on a deterministic subset.
++  if (workerId === 'b' && attempt === '1' && scheduledForMs % 90000 === 0) return ctx.text('injected', {status: 503})
+   // Log only the matched callback route and verified slot after durable acceptance.
+   const callbackPath = ctx.req.path === '/__tick' ? '/__tick' : '/__tick/run'
+   const receiptState = claim.status === 'stored' ? 'stored' : 'duplicate'
+--- a/fixtures/worker/src/schemas.ts
++++ b/fixtures/worker/src/schemas.ts
+@@ -1,7 +1,7 @@
+ import { defineSchemaRegistry, schema } from '@pulse-compute/pulse/schema'
+
+ export interface Invocation { worker: string; scheduledForMs: number }
+-export interface Receipt { version: number; runId: string; worker: string; scheduledForMs: number }
++export interface Receipt { version: number; runId: string; worker: string; scheduledForMs: number; arrivedAtMs: number; attempt: string }
+
+ export default defineSchemaRegistry({ schemas: {
+   'tick.Invocation': schema<Invocation>(),
