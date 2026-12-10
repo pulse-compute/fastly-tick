@@ -327,3 +327,43 @@ test('a concurrent winner leaves a newer delivery that can be correlated with th
   assert.equal(logs.length, 2)
   assert.match(logs[1], /observedSlotMs=120000 generationTag=123457 .*reservation=skipped/)
 })
+
+test('one admission trace per request distinguishes zero-send exits on the emitted receiver', () => {
+  const nowMs = 1796877121000
+  const sweep = { version: 1, nextSweepAtMs: 1796877120197, rotation: 726, nextWorkerIndex: 6 }
+  const generation = 1796877115298049n
+  const key = 'fastly-tick-v1/sweep'
+  const store = 'tick_state'
+  const state = authority(sweep, generation)
+  const stale = state.get(store, key)
+  state.seed(store, key, stale.wire, generation + 1n)
+
+  function sample(options, expected, status = 200) {
+    const traces = []
+    const result = execute({ binary: fast.binary, state, nowMs,
+      headers: { 'x-tick-probe-token': token, 'x-tick-probe-kind': 'healthcheck' },
+      ...options, onLogWrite(line) {
+        if (line.includes('fastly_tick.admission ')) traces.push(line.trim())
+      } })
+    assert.equal(result.response.status, status)
+    assert.equal(result.outboundRequests.length, 0)
+    assert.equal(traces.length, 1)
+    for (const field of expected.split(' ')) assert.ok(traces[0].split(' ').includes(field), traces[0])
+    assert.ok(!traces[0].includes(token))
+    assert.ok(!traces[0].includes(String(generation)))
+    return result
+  }
+
+  sample({ headers: {} }, 'route=probe auth=rejected read=unattempted write=unattempted', 401)
+  sample({ path: '/__tick/status' }, 'route=status auth=accepted exit=outside-admission')
+  sample({ fault: stage => stage === 'lookup' ? { status: 1 } : undefined },
+    'read=failed due=unknown write=unattempted exit=read-failed')
+  sample({ fault: stage => stage === 'lookup' ? { readyDelayMs: 1500 } : undefined },
+    'read=found due=yes write=unattempted exit=budget-exhausted elapsedMs=1500')
+  sample({ fault: stage => stage === 'lookup' ? { observation: stale } : undefined },
+    'kind=healthcheck atMs=1796877121000 observedNextMs=1796877120197 generationTag=299101 due=yes write=cas result=conflict exit=conflict sends=0')
+  assert.equal(state.get(store, key).generation, generation + 1n)
+  sample({}, 'due=yes write=cas result=stored admission=admitted registry=missing sends=0')
+  sample({}, 'due=no write=unattempted exit=not-due')
+  sample({ state: authority({}) }, 'read=found write=unattempted exit=invalid-state')
+})
