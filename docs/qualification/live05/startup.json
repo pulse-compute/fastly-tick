@@ -1,0 +1,88 @@
+{
+  "run": "qa-tick-live05-3bd309d6",
+  "startUtc": "2026-12-10T06:50:00Z",
+  "endExclusiveUtc": "2026-12-10T08:50:00Z",
+  "sourceCommit": "ec39e00e759b777ad317f4fbf945c6f127d7aebc",
+  "receiverProfile": {
+    "timingProfile": "five-second",
+    "resolutionMs": 5000,
+    "healthcheckTimeoutMs": 4500,
+    "responseReserveMs": 500,
+    "dispatchEnabled": true,
+    "traceDecisions": true,
+    "slotClaims": true,
+    "wasmSha256": "f9873fe7001af240d331722a2ba6a0b66709901bd1b73bdd0bc92205b380f231"
+  },
+  "workerWasmSha256": "3e2842036ab3f215bb3fa4d9fb304578203e7698b03bc634e250389f59b420a7",
+  "periodSeconds": 30,
+  "workers": [
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+    "f",
+    "g",
+    "h"
+  ],
+  "plannedSlots": 240,
+  "plannedOpportunities": 1920,
+  "observerIntervalSeconds": 15,
+  "servicesAndStores": {
+    "entry": "D6O9VWqSbh8H5Dh1sf7akd",
+    "receiver": "nJTRNJCz7b9v5TGAUiB4Bm",
+    "worker": "SYo1oJCBkuVtlh4srzk7i6",
+    "state": "cgyh5ge25vov0vqzxwm33o",
+    "receipts": "c08swn682czau815yrb8zn"
+  },
+  "verifiedHostedPackageSha512": {
+    "receiver": "45330aa3cb43afa44dcbb18966e5f377a913702f4a44b2acb0428a31ffc3eb9314833d55687d142b3f942c88025adcfe7c6bbde2a9ae80a4ae1540c7cce814b0",
+    "worker": "479075d719222bb4c1908a596cf935959688abcee23dab5424295f593ed984db8eef3ce15e5311d5fd929abd2e30b94a698b0002a6f06f42b98dc5c58f41bd37"
+  },
+  "warmup": {
+    "observed": 1796885340.7857738,
+    "phase": "warm",
+    "latest": {
+      "a": 1796885310000,
+      "b": 1796885310000,
+      "c": 1796885310000,
+      "d": 1796885310000,
+      "e": 1796885310000,
+      "f": 1796885310000,
+      "g": 1796885310000,
+      "h": 1796885310000
+    }
+  },
+  "startupProbe": [
+    {
+      "observed": 1796885327.6024854,
+      "phase": "startup-probe",
+      "response": {
+        "x-tick-admission": "admitted",
+        "x-tick-dispatch": "acked",
+        "x-tick-registry": "ready",
+        "x-tick-sends": "2",
+        "x-tick-acks": "2"
+      }
+    }
+  ],
+  "activation": [
+    {
+      "observed": 1796885230.6621263,
+      "phase": "activate",
+      "role": "worker"
+    },
+    {
+      "observed": 1796885238.504011,
+      "phase": "activate",
+      "role": "receiver"
+    },
+    {
+      "observed": 1796885243.5069392,
+      "phase": "activate",
+      "role": "entry"
+    }
+  ],
+  "managedStdoutAtStartup": "CLI log-tail returned HTTP 403",
+  "repairWrites": 0
+}
