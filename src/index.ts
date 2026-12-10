@@ -66,11 +66,13 @@ async function sendAttempt(ctx: PulseContext, token: string, runId: string, atte
 app.get('/__tick/probe', async (ctx) => {
   // Keep normalized header-list auth and duplicate rejection after the beta.8
   // missing-header fix; this also enforces the explicit header-count bound.
+  const traceDecisions = /* @build traceDecisions */ false
   const headers = ctx.req.headers
   let supplied = ''
   let matches = 0
   let probeKind = 'manual'
   if (headers.length > 64) {
+    if (traceDecisions) ctx.log.info('fastly_tick.admission route=probe kind=unchecked auth=rejected read=unattempted write=unattempted exit=header-limit')
     return ctx.text('unauthorized', { status: 401 })
   }
   for (let i = 0; i < 64 && i < headers.length; i++) {
@@ -84,6 +86,7 @@ app.get('/__tick/probe', async (ctx) => {
     }
   }
   if (matches !== 1 || !supplied) {
+    if (traceDecisions) ctx.log.info('fastly_tick.admission route=probe kind=' + probeKind + ' auth=rejected read=unattempted write=unattempted exit=missing-or-duplicate')
     return ctx.text('unauthorized', { status: 401 })
   }
 
@@ -91,6 +94,7 @@ app.get('/__tick/probe', async (ctx) => {
   const clock = await ctx.time.now()
   const expected = await ctx.secret.get('TICK_PROBE_TOKEN')
   if (!expected || supplied !== expected) {
+    if (traceDecisions) ctx.log.info('fastly_tick.admission route=probe kind=' + probeKind + ' auth=rejected read=unattempted write=unattempted exit=secret-mismatch')
     return ctx.text('unauthorized', { status: 401 })
   }
 
@@ -100,12 +104,13 @@ app.get('/__tick/probe', async (ctx) => {
   const resolutionMs = /* @build resolutionMs */ 15000
   const dispatchEnabled = /* @build dispatchEnabled */ false
   const slotClaims = /* @build slotClaims */ false
-  const traceDecisions = /* @build traceDecisions */ false
   const kvBudgetMs = 1500
   // Caller-supplied kind and location headers carry no admission authority.
   if (clock.status === 'ok') {
     ctx.log.info('{"event":"fastly_tick.probe","receiver":"fastly-tick","kind":"' + probeKind + '","atMs":' + clock.unixEpochMs + ',"receiverPop":null}')
   } else {
+    if (traceDecisions) ctx.log.info('fastly_tick.admission route=probe kind=' + probeKind +
+      ' auth=accepted atMs=-1 read=unattempted write=unattempted exit=clock-unavailable')
     ctx.log.info('{"event":"fastly_tick.probe","receiver":"fastly-tick","kind":"' + probeKind + '","atMs":null,"receiverPop":null}')
     ctx.log.info(ctx.encodeJson({
       event: 'fastly_tick.outcome', receiver: 'fastly-tick', kind: probeKind, atMs: -1,
@@ -122,6 +127,7 @@ app.get('/__tick/probe', async (ctx) => {
   }
 
   if (popMode !== 'all') {
+    if (traceDecisions) ctx.log.info('fastly_tick.admission route=probe kind=' + probeKind + ' auth=accepted read=unattempted write=unattempted exit=pop-unavailable')
     ctx.log.info(ctx.encodeJson({
       event: 'fastly_tick.outcome', receiver: 'fastly-tick', kind: probeKind, atMs: clock.unixEpochMs,
       popMode, receiverPop: 'unavailable', admission: 'pop-unavailable', registry: 'not-read',
@@ -142,6 +148,7 @@ app.get('/__tick/probe', async (ctx) => {
     const admission = afterAuth.status !== 'ok' ? 'clock-unavailable' : 'budget-exhausted'
     const responseElapsedMs = afterAuth.status === 'ok' && afterAuth.unixEpochMs >= clock.unixEpochMs ?
       afterAuth.unixEpochMs - clock.unixEpochMs : -1
+    if (traceDecisions) ctx.log.info('fastly_tick.admission route=probe kind=' + probeKind + ' auth=accepted read=unattempted write=unattempted atMs=' + clock.unixEpochMs + ' elapsedMs=' + responseElapsedMs + ' exit=' + admission)
     ctx.log.info(ctx.encodeJson({
       event: 'fastly_tick.outcome', receiver: 'fastly-tick', kind: probeKind, atMs: clock.unixEpochMs,
       popMode, receiverPop: 'unavailable', admission, registry: 'not-read',
@@ -162,14 +169,26 @@ app.get('/__tick/probe', async (ctx) => {
   const seen = await store.getVersioned(key)
   let admission = 'read-failed'
   let due = false
+  let generationTag = '-'
+  let observedNextMs = -1
+  let write = 'unattempted'
+  let writeResult = 'unattempted'
   let workerIndex = 0
   if (seen.status === 'not-found') {
     due = true
   } else if (seen.status === 'found') {
     // Keep explicit bounded value checks without assuming Native typeof support.
     // Use its supported schema validator; the error lane below skips bad data.
+    if (traceDecisions) {
+      const gen = seen.generation
+      if (gen.length === 29) generationTag = gen[23] + gen[24] + gen[25] + gen[26] + gen[27] + gen[28]
+      ctx.state.set('tickAdmissionSchemaTrace', 'fastly_tick.admission route=probe kind=' + probeKind +
+        ' auth=accepted atMs=' + clock.unixEpochMs + ' read=found generationTag=' + generationTag +
+        ' write=unattempted exit=invalid-state')
+    }
     ctx.encodeJson(seen.value, 'tick.Sweep')
     const value = seen.value
+    if (traceDecisions) observedNextMs = value.nextSweepAtMs
     // The generic type is not persisted-data validation. Unknown versions and
     // corrupt values fail closed; an operator must repair them, never overwrite.
     if (value.version !== 1 || value.nextSweepAtMs < 0 ||
@@ -212,9 +231,19 @@ app.get('/__tick/probe', async (ctx) => {
       // No unconditional writes, TTL, deletion, or retry within this heartbeat.
       if (seen.status === 'not-found') {
         const claim = await store.insertIfAbsent(key, candidate)
+        if (traceDecisions) {
+          write = 'insert'
+          writeResult = claim.status
+          if (claim.status === 'not-stored') writeResult = claim.status + '/' + claim.reason
+        }
         admission = claim.status
       } else if (seen.status === 'found') {
         const claim = await store.compareAndSwap(key, seen.generation, candidate)
+        if (traceDecisions) {
+          write = 'cas'
+          writeResult = claim.status
+          if (claim.status === 'not-stored') writeResult = claim.status + '/' + claim.reason
+        }
         admission = claim.status
       }
       if (admission === 'stored') {
@@ -234,6 +263,14 @@ app.get('/__tick/probe', async (ctx) => {
     }
   }
 
+  let trace = ''
+  if (traceDecisions) {
+    const dueDecision = due ? 'yes' : admission === 'not-due' ? 'no' : 'unknown'
+    trace = 'fastly_tick.admission route=probe kind=' + probeKind + ' auth=accepted atMs=' + clock.unixEpochMs +
+      ' read=' + seen.status + ' generationTag=' + generationTag + ' observedNextMs=' + observedNextMs +
+      ' due=' + dueDecision + ' write=' + write + ' result=' + writeResult + ' admission=' + admission
+    ctx.state.set('tickAdmissionTrace', trace)
+  }
   // Small authenticated HTTP observations make admission inspectable even while
   // No generation, token, or raw KV payload is exposed.
   if (admission === 'admitted') {
@@ -899,6 +936,11 @@ app.get('/__tick/probe', async (ctx) => {
     // A failed fetch has unknown delivery. Keep the complete-outcome stream
     // scoped to fully observed sweeps and expose the last dispatch independently.
     if (dispatchError !== '') {
+      if (traceDecisions) {
+        const finished = await ctx.time.now()
+        const elapsed = finished.status === 'ok' && finished.unixEpochMs >= clock.unixEpochMs ? finished.unixEpochMs - clock.unixEpochMs : -1
+        ctx.log.info(trace + ' exit=' + dispatchError + ' dispatch=' + dispatch + ' sends=' + sends + ' elapsedMs=' + elapsed)
+      }
       if (redeliveries === 0) return ctx.text('healthy', { headers: {
         'cache-control': 'no-store', 'x-tick-admission': admission,
         'x-tick-dispatch': dispatch, 'x-tick-dispatch-error': dispatchError,
@@ -912,6 +954,8 @@ app.get('/__tick/probe', async (ctx) => {
     const afterWork = await ctx.time.now()
     const responseElapsedMs = afterWork.status === 'ok' && afterWork.unixEpochMs >= clock.unixEpochMs ?
       afterWork.unixEpochMs - clock.unixEpochMs : -1
+    if (traceDecisions) ctx.log.info(trace + ' exit=' + dispatch + ' registry=' + registryStatus + ' sends=' + sends +
+      ' elapsedMs=' + responseElapsedMs)
     // Best-effort, closed observations only. Failed log delivery never gates work.
     ctx.log.info(ctx.encodeJson({
       event: 'fastly_tick.outcome', receiver: 'fastly-tick', kind: probeKind, atMs: clock.unixEpochMs,
@@ -951,6 +995,7 @@ app.get('/__tick/probe', async (ctx) => {
   const afterSkip = await ctx.time.now()
   const responseElapsedMs = afterSkip.status === 'ok' && afterSkip.unixEpochMs >= clock.unixEpochMs ?
     afterSkip.unixEpochMs - clock.unixEpochMs : -1
+  if (traceDecisions) ctx.log.info(trace + ' exit=' + admission + ' sends=0 elapsedMs=' + responseElapsedMs)
   ctx.log.info(ctx.encodeJson({
     event: 'fastly_tick.outcome', receiver: 'fastly-tick', kind: probeKind, atMs: clock.unixEpochMs,
     popMode, receiverPop: 'unavailable', admission, registry: 'not-read',
@@ -992,20 +1037,31 @@ async function currentWorkerSlot(ctx: PulseContext, workerId: string, nowMs: num
 // Read-only status. The legacy selector reads the latest delivery; the slot
 // selector reads the configured worker's current UTC slot, with no history scan.
 app.get('/__tick/status', async (ctx) => {
+  const traceDecisions = /* @build traceDecisions */ false
   const headers = ctx.req.headers
   let supplied = ''
   let matches = 0
   let workerId = ''
   let workerMatches = 0
-  if (headers.length > 64) return ctx.text('unauthorized', { status: 401 })
+  if (headers.length > 64) {
+    if (traceDecisions) ctx.log.info('fastly_tick.admission route=status auth=rejected exit=outside-admission')
+    return ctx.text('unauthorized', { status: 401 })
+  }
   for (let i = 0; i < 64 && i < headers.length; i++) {
     const pair = headers[i]
     if (pair[0] === 'x-tick-probe-token') { supplied = pair[1]; matches++ }
     if (pair[0] === 'x-tick-worker-id') { workerId = pair[1]; workerMatches++ }
   }
-  if (matches !== 1 || !supplied) return ctx.text('unauthorized', { status: 401 })
+  if (matches !== 1 || !supplied) {
+    if (traceDecisions) ctx.log.info('fastly_tick.admission route=status auth=rejected exit=outside-admission')
+    return ctx.text('unauthorized', { status: 401 })
+  }
   const expected = await ctx.secret.get('TICK_PROBE_TOKEN')
-  if (!expected || supplied !== expected) return ctx.text('unauthorized', { status: 401 })
+  if (!expected || supplied !== expected) {
+    if (traceDecisions) ctx.log.info('fastly_tick.admission route=status auth=rejected exit=outside-admission')
+    return ctx.text('unauthorized', { status: 401 })
+  }
+  if (traceDecisions) ctx.log.info('fastly_tick.admission route=status auth=accepted exit=outside-admission')
   let validWorker = workerMatches <= 1 && (workerMatches === 0 || (workerId.length >= 1 && workerId.length <= 32))
   for (let i = 0; i < 32 && i < workerId.length; i++) {
     const char = workerId[i]
@@ -1122,12 +1178,15 @@ app.error(async (error, ctx, next) => {
     if (phase === 'status-sweep' || phase === 'status-delivery') {
       return ctx.text('status unavailable', { status: 503, headers: { 'cache-control': 'no-store' } })
     }
+    const traceDecisions = /* @build traceDecisions */ false
     if (phase === 'registry' || phase === 'delivery') {
+      if (traceDecisions) ctx.log.info('' + ctx.state.get('tickAdmissionTrace') + ' exit=invalid-' + phase)
       return ctx.text('healthy', { headers: {
         'cache-control': 'no-store', 'x-tick-admission': 'admitted',
         'x-tick-registry': phase === 'registry' ? 'invalid' : 'invalid-delivery',
       } })
     }
+    if (traceDecisions) ctx.log.info('' + ctx.state.get('tickAdmissionSchemaTrace'))
     return ctx.text('healthy', { headers: {
       'cache-control': 'no-store', 'x-tick-admission': 'invalid-state',
     } })

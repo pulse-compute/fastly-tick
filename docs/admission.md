@@ -43,6 +43,27 @@ covering arbitrary work duration. Clock skew can change sweep spacing; stale
 reads and conflicts can delay progress. A send also requires a separate
 [per-worker reservation](redelivery.md).
 
+## Tracing a stopped sweep
+
+Build an isolated receiver with `traceDecisions: true` and collect Compute stdout.
+Filter for `fastly_tick.admission`. A probe line records its own admission decision,
+so overlapping requests can be inspected individually even when their timestamps match.
+The status route emits `exit=outside-admission`. A rejected probe records the
+authentication outcome before it reaches KV. The probe kind is a caller-supplied label.
+
+| Trace fields | Interpretation |
+| --- | --- |
+| `atMs`, `observedNextMs`, `due` | Receiver clock, due time from the sweep read, and scheduling decision. A missing time uses −1. |
+| `read`, `generationTag` | Versioned read result and the low 24 bits of a found generation in hexadecimal. Tags can collide. |
+| `write`, `result` | Conditional insert or CAS and its returned result. An unattempted write and a conflict identify different exits. |
+| `admission`, `exit`, `sends`, `elapsedMs` | Admission and terminal dispatch outcome, sends and elapsed receiver time when measured. Early or schema-error exits carry only the fields available there. |
+
+For example, an overdue sweep with `due=yes write=cas result=conflict` observed
+a losing conditional write. With `due=yes write=unattempted exit=budget-exhausted`,
+the receiver stopped before attempting the write. If admission succeeded, inspect
+`registry` and the existing per-worker decision events for reservation outcomes.
+A missing log line leaves that request unattributed.
+
 ## Trusted PoP identity is deferred
 
 The pinned Pulse context exposes no execution-location/environment accessor, and
