@@ -29,6 +29,19 @@ Use a fresh output directory. The command compiles an isolated copy of the recei
 
 The default profile is `standard`. Both profiles default dispatch off. The authenticated status route reports the executing build's `timingProfile`, `dispatch` switch and time budgets. A registry entry can pause its worker independently. Terraform activation selects which service version serves.
 
+## Slot-scoped claims for isolation builds
+
+Set `"slotClaims": true` in the receiver build JSON to select the slot layout. The default is false. The sweep and registry keep their existing keys. For a worker named `uptime` at UTC slot `90000`, the receiver uses:
+
+| KV key | Purpose |
+| --- | --- |
+| `fastly-tick-v2/claim/uptime:slot:90000` | Atomic first reservation. A same-slot attempt uses the observed generation for its conditional update. |
+| `fastly-tick-v2/ack/uptime:slot:90000` | Created on a timely 202 matching the invocation ID. An ACK for another slot has its own key. |
+
+The worker receives `uptime:slot:90000` as before. A new slot can reserve on the first eligible sweep even when the prior delivery observation stays stale. The authenticated worker status selector reads the registry cadence and reports the current UTC slot with `scope: current-slot`. Between the slot boundary and its first claim, the delivery read can return `not-found`. Use worker receipts for historical coverage. The legacy repair guard reads the v1 delivery keys.
+
+Use a fresh QA store or quiesce all dispatchers when switching layouts. Resume only in a fresh slot for every enabled worker, after prior leases expire. A mid-slot switch or overlapping v1 and v2 dispatchers can each reserve the same invocation ID. Each accepted worker-slot retains one claim and one ACK. At 30-second intervals, eight workers can create 46,080 keys per day. This isolation build does not expire keys. Plan retention before continuous deployment.
+
 ## Worker settings and profile changes
 
 A worker's `everyMs` must be a whole multiple of the current sweep resolution, up to 86,400,000 ms. For eight enabled workers sharing the five-second receiver, the recommended starting period is **30,000 ms**. A full rotation needs four productive two-send sweeps. The hosted comparison measured roughly seven seconds between claims. Worker periods are explicit in every registry entry. [Eight-worker registry](../deploy/registry.five-second.example.json) · [Hosted results](operations.md#hosted-worker-cadence-comparison) The registry also owns `enabled`, `ackTimeoutMs` (1–1,000), and `maxAttempts` (1–3 including the first send).

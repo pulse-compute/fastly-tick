@@ -242,14 +242,15 @@ After `npm ci`, run `npm run build`, `npm run build:worker`, then `node --test t
 
 Warm-up accepts slot 60000 and throttles primary ACK settlement. The fixture retains the pending read, lets the next sweep promote the delivery, and verifies that the worker receipt, matching fallback ACK, and newer delivery generation exist. From slot 90000 onward, the host can return the old observation on every legacy delivery lookup. Conditional writes always check the current generation.
 
-| Baseline replay | Admitted sweeps | Fresh slots with a durable receipt | Callback count after warm-up |
+| Receiver and read behavior | Admitted sweeps | Fresh slots with a durable receipt | Callback count after warm-up |
 | --- | ---: | ---: | ---: |
-| Legacy delivery read held stale | 18 | 0 of 3 | 0 |
-| Fresh delivery reads | 18 | 3 of 3 | 3 |
+| Legacy receiver, delivery read held stale | 18 | 0 of 3 | 0 |
+| Legacy receiver, fresh delivery reads | 18 | 3 of 3 | 3 |
+| Slot claims, stale legacy delivery read | 18 | 3 of 3 | 3 |
 
-The stale replay requires a matching ACK and a reservation conflict on every measured sweep. Both runs exclude the warm-up receipt from the counts above. These observations reproduce one sufficient failure condition under the injected host. The hosted incident still requires independent evidence.
+The stale replay requires a matching ACK and a reservation conflict on every measured sweep. All runs exclude the warm-up receipt from the counts above. These observations reproduce one sufficient failure condition under the injected host. The hosted incident still requires independent evidence.
 
-To evaluate a fix, retain a dispatch-enabled five-second baseline Wasm built with `traceDecisions` from the ISO-01 revision. Supply it alongside the dispatch-enabled five-second candidate:
+The suite builds and exercises both layouts by default. To compare specific binaries, retain a dispatch-enabled five-second baseline Wasm built with `traceDecisions` from the ISO-01 revision. Supply it alongside the dispatch-enabled five-second candidate:
 
 ```sh
 TICK_ISO_BASELINE_WASM=/path/to/baseline.wasm \
