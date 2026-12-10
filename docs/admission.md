@@ -25,9 +25,17 @@ Unknown/corrupt state skips without repair or overwrite.
 | Claim | Absent state uses `insertIfAbsent`; due state uses `compareAndSwap` with the exact opaque generation |
 | Confirm | Only `stored`, followed by a valid in-budget clock sample, reaches `admitted` |
 
-Sweep admission performs at most one versioned read and one conditional mutation.
-There is no immediate retry, unconditional `put`, lease renewal, or election.
-Each successful write sets `nextSweepAtMs = beforeClaimTime + resolutionMs`.
+Ordinary admission uses one versioned read and at most one conditional mutation.
+When an existing sweep is overdue by at least one full resolution at probe arrival
+and its CAS returns a definite conflict, the receiver can read the sweep once more.
+If that read still shows the same version, due time and rotation fields, it can
+attempt one CAS with the freshly observed generation. A changed cursor or due
+time leaves the new state for the next heartbeat. The one-retry limit also bounds
+work when reads stay stale. Creation conflicts and uncertain writes skip recovery.
+
+The receiver checks the original 1,500 ms budget before the extra read, before
+the CAS, and after a confirmed write. Each successful write sets `nextSweepAtMs`
+to its own claim start time plus the configured resolution.
 The `standard` build uses a 15,000ms resolution. The `five-second` build
 uses 5,000ms. Both use a 1,500ms KV elapsed-time fence. Select the matching
 trigger and receiver [profile](settings.md) when building. A stale read may attempt a claim, but a stale
@@ -62,7 +70,11 @@ For example, an overdue sweep with `due=yes write=cas result=conflict` observed
 a losing conditional write. With `due=yes write=unattempted exit=budget-exhausted`,
 the receiver stopped before attempting the write. If admission succeeded, inspect
 `registry` and the existing per-worker decision events for reservation outcomes.
-A missing log line leaves that request unattributed.
+A `fastly_tick.sweep_recheck` line records the second read after a confirmed
+conflict. On the admission line, `write=cas-retry` means the second CAS ran, and
+`result` describes that attempt. The generation tag describes the initial read.
+If the recheck stops before a second write, the original CAS conflict remains the
+admission outcome. A missing log line leaves that request unattributed.
 
 ## Trusted PoP identity is deferred
 

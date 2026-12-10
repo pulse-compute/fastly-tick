@@ -258,3 +258,66 @@ test('emitted Wasm: the rotation counter upgrades older cursors and keeps a mirr
   healthy(execute({ state: wrapping }), 'admitted')
   assert.deepEqual(persisted(wrapping), { version: 1, nextSweepAtMs: 115000, nextWorkerIndex: 0, rotation: 0 })
 })
+
+test('overdue sweep recovers a stale generation using one fresh, fenced CAS', () => {
+  // Include legacy records with no cursor. Generations remain opaque u64s.
+  for (const cursor of [{}, { nextWorkerIndex: 7 }, { rotation: 726, nextWorkerIndex: 6 }]) {
+    const generation = 18446744073709551600n
+    const state = authority({ version: 1, nextSweepAtMs: 85000, ...cursor }, generation)
+    const stale = { ...state.get(store, key), generation: generation - 1n }
+    let reads = 0
+    const result = execute({ state, fault(stage, detail) {
+      if (detail.key === key && stage === 'lookup') {
+        if (++reads === 1) return { observation: stale }
+        return { readyDelayMs: 25 }
+      }
+    } })
+    assert.equal(result.headers['x-tick-admission'], 'admitted')
+    assert.deepEqual(stages(result, 'insert').map(call => call.condition), [generation - 1n, generation])
+    assert.equal(reads, 2)
+    assert.equal(persisted(state).nextSweepAtMs, 115025)
+    assert.equal(persisted(state).rotation, (cursor.rotation ?? cursor.nextWorkerIndex ?? 0) + 2)
+  }
+})
+
+test('overdue sweep stops on persistent conflict, changed state, uncertainty, or exhausted budget', () => {
+  for (const [scenario, expected, expectedReads, expectedWrites] of [
+    ['persistent conflict', 'conflict', 2, 2],
+    ['peer wins', 'conflict', 2, 1],
+    ['peer wins retry', 'conflict', 2, 2],
+    ['reread failed', 'conflict', 2, 1],
+    ['slow conflict', 'conflict', 1, 1],
+    ['slow reread', 'conflict', 2, 1],
+    ['uncertain first write', 'unknown', 1, 1],
+    ['uncertain retry', 'unknown', 2, 2],
+    ['late retry', 'claimed-too-late', 2, 2],
+    ['recently due', 'conflict', 1, 1],
+  ]) {
+    const due = scenario === 'recently due' ? 85001 : 85000
+    const state = authority({ version: 1, nextSweepAtMs: due })
+    let reads = 0
+    let writes = 0
+    const result = execute({ state, fault(stage, detail) {
+      if (detail.key !== key) return
+      if (stage === 'lookup' && ++reads === 2) {
+        if (scenario === 'slow reread') return { readyDelayMs: 1500 }
+        if (scenario === 'reread failed') return { status: 1 }
+      }
+      if (stage !== 'insert') return
+      writes++
+      if ((scenario === 'peer wins' && writes === 1) || (scenario === 'peer wins retry' && writes === 2)) {
+        assert.equal(execute({ state }).headers['x-tick-admission'], 'admitted')
+        return
+      }
+      if (scenario === 'uncertain first write' || (scenario === 'uncertain retry' && writes === 2)) {
+        return { status: 1, commit: true }
+      }
+      if (scenario === 'late retry' && writes === 2) return { readyDelayMs: 1500 }
+      return { kvError: 4, readyDelayMs: scenario === 'slow conflict' ? 1500 : 0 }
+    } })
+    assert.equal(result.headers['x-tick-admission'], expected, scenario)
+    assert.deepEqual([reads, writes], [expectedReads, expectedWrites], scenario)
+    assert.deepEqual(result.outboundRequests, [], scenario)
+    assert.ok(!result.calls.some(call => call.key && call.key !== key), scenario)
+  }
+})
