@@ -236,6 +236,29 @@ The command emits a JSON observation. Exit 2 flags a stall or a condition requir
 
 [Fastly KV item API](https://www.fastly.com/documentation/reference/api/services/resources/kv-store-item/) · [Service resource links](https://www.fastly.com/documentation/reference/api/services/resource/)
 
+### Replay a persistent stale delivery read locally
+
+After `npm ci`, run `npm run build`, `npm run build:worker`, then `node --test test/isolation.test.mjs`. The fixture runs the emitted receiver and worker against separate in-memory stores. The baseline uses five-second sweeps and one worker with 30-second slots.
+
+Warm-up accepts slot 60000 and throttles primary ACK settlement. The fixture retains the pending read, lets the next sweep promote the delivery, and verifies that the worker receipt, matching fallback ACK, and newer delivery generation exist. From slot 90000 onward, the host can return the old observation on every legacy delivery lookup. Conditional writes always check the current generation.
+
+| Baseline replay | Admitted sweeps | Fresh slots with a durable receipt | Callback count after warm-up |
+| --- | ---: | ---: | ---: |
+| Legacy delivery read held stale | 18 | 0 of 3 | 0 |
+| Fresh delivery reads | 18 | 3 of 3 | 3 |
+
+The stale replay requires a matching ACK and a reservation conflict on every measured sweep. Both runs exclude the warm-up receipt from the counts above. These observations reproduce one sufficient failure condition under the injected host. The hosted incident still requires independent evidence.
+
+To evaluate a fix, retain a dispatch-enabled five-second baseline Wasm built with `traceDecisions` from the ISO-01 revision. Supply it alongside the dispatch-enabled five-second candidate:
+
+```sh
+TICK_ISO_BASELINE_WASM=/path/to/baseline.wasm \
+TICK_ISO_CANDIDATE_WASM=/path/to/candidate.wasm \
+node --test test/isolation.test.mjs
+```
+
+The baseline prepares the same legacy state for each replay. The candidate must deliver the first eligible sweep of each new slot with the stale read held in place and zero guard refreshes. The suite checks worker receipt contents and outbound invocation IDs. It also exercises competing receiver instances, lost ACK redelivery, and a delayed callback crossing a slot boundary. Supplying the baseline as its own candidate should fail at slot 90000.
+
 ### Unattended recovery on a protected runner
 
 Run one supervised process per configured worker with the same reviewed configuration and journal used by the one-shot guard:
