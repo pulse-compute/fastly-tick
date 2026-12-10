@@ -280,7 +280,47 @@ test('overdue sweep recovers a stale generation using one fresh, fenced CAS', ()
   }
 })
 
-test('overdue sweep stops on persistent conflict, changed state, uncertainty, or exhausted budget', () => {
+test('overdue sweep retries from a changed, still-due cursor and its generation', () => {
+  const stale = authority({ version: 1, nextSweepAtMs: 65000, nextWorkerIndex: 2, rotation: 2 }, 99n).get(store, key)
+  for (const [cursor, nextRotation] of [[{ nextWorkerIndex: 7 }, 9], [{ nextWorkerIndex: 6, rotation: 838 }, 0]]) {
+    const state = authority({ version: 1, nextSweepAtMs: 95000, ...cursor }, 100n)
+    let reads = 0
+    const result = execute({ state, fault(stage, detail) {
+      if (stage === 'lookup' && detail.key === key && ++reads === 1) return { observation: stale }
+    } })
+    assert.equal(result.response.status, 200)
+    assert.equal(result.headers['x-tick-admission'], 'admitted')
+    assert.deepEqual(stages(result, 'insert').map(call => call.condition), [99n, 100n])
+    assert.equal(reads, 2)
+    assert.deepEqual(persisted(state), {
+      version: 1, nextSweepAtMs: 115000, nextWorkerIndex: nextRotation % 8, rotation: nextRotation,
+    })
+  }
+})
+
+test('overdue sweep leaves future and invalid reread values untouched', () => {
+  const stale = authority({ version: 1, nextSweepAtMs: 65000, rotation: 2 }, 99n).get(store, key)
+  for (const [value, admission] of [
+    [{ version: 1, nextSweepAtMs: 100001, rotation: 4 }, 'conflict'],
+    [{ version: 1, nextSweepAtMs: 95000, rotation: 840 }, 'invalid-state'],
+    [{ version: 2, nextSweepAtMs: 95000, rotation: 4 }, 'invalid-state'],
+    [{ version: 1, nextSweepAtMs: '95000', rotation: 4 }, 'invalid-state'],
+  ]) {
+    const state = authority(value, 100n)
+    let reads = 0
+    const result = execute({ state, fault(stage, detail) {
+      if (stage === 'lookup' && detail.key === key && ++reads === 1) return { observation: stale }
+    } })
+    assert.equal(result.response.status, 200)
+    assert.equal(result.headers['x-tick-admission'], admission)
+    assert.deepEqual(stages(result, 'insert').map(call => call.condition), [99n])
+    assert.equal(reads, 2)
+    assert.equal(state.get(store, key).generation, 100n)
+    assert.deepEqual(result.outboundRequests, [])
+  }
+})
+
+test('overdue sweep stops on persistent conflict, a winning peer, uncertainty, or exhausted budget', () => {
   for (const [scenario, expected, expectedReads, expectedWrites] of [
     ['persistent conflict', 'conflict', 2, 2],
     ['peer wins', 'conflict', 2, 1],

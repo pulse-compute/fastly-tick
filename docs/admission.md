@@ -28,10 +28,12 @@ Unknown/corrupt state skips without repair or overwrite.
 Ordinary admission uses one versioned read and at most one conditional mutation.
 When an existing sweep is overdue by at least one full resolution at probe arrival
 and its CAS returns a definite conflict, the receiver can read the sweep once more.
-If that read still shows the same version, due time and rotation fields, it can
-attempt one CAS with the freshly observed generation. A changed cursor or due
-time leaves the new state for the next heartbeat. The one-retry limit also bounds
-work when reads stay stale. Creation conflicts and uncertain writes skip recovery.
+If the reread passes validation and its deadline was due at probe arrival, the
+receiver can attempt one CAS with that record's generation. It uses the reread
+cursor for both the next rotation and this sweep's worker selection. A peer
+that advanced the deadline past probe arrival leaves this probe with a conflict.
+An invalid reread skips with `invalid-state`. The one-retry limit bounds work
+when reads stay stale. Creation conflicts and uncertain writes skip recovery.
 
 The receiver checks the original 1,500 ms budget before the extra read, before
 the CAS, and after a confirmed write. Each successful write sets `nextSweepAtMs`
