@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test, { after } from 'node:test'
 import { authority, decodeConditionalKvValue, execute, key as sweepKey, store, token } from './admission-fixture.mjs'
 import { enabledReceiver, worker, workerToken, workerUrl } from './dispatch-fixture.mjs'
-import { ackRecord, delivery, deliveryKey, entry, perItemWriteLimit, registry, registryState } from './registry-fixture.mjs'
+import { ackRecord, delivery, deliveryKey, entry, perItemWriteLimit, registry, registryState, seed } from './registry-fixture.mjs'
 
 const build = process.env.TICK_ISO_BASELINE_WASM
   ? { binary: readFileSync(process.env.TICK_ISO_BASELINE_WASM), cleanup() {} }
@@ -23,8 +23,8 @@ const key = deliveryKey('uptime')
 
 // Each experiment has independent receiver and worker stores. Send the actual
 // receiver request to the emitted worker and return its actual response headers.
-function fixture(ids = ['uptime']) {
-  const state = registryState(registry(ids.map(id => entry(id, { everyMs: slotMs }))))
+function fixture(ids = ['uptime'], options = {}) {
+  const state = registryState(registry(ids.map(id => entry(id, { everyMs: slotMs, ...options }))))
   const receipts = authority()
   const sent = []
   function accept(request) {
@@ -214,5 +214,93 @@ test('an uncertain initial claim suppresses the send whether the write committed
     assert.equal(Boolean(run.state.get(store, 'fastly-tick-v2/claim/uptime:slot:60000')), commit)
     run.beat(subject, warmSlot + slotMs)
     assert.deepEqual(run.slots(), [warmSlot + slotMs])
+  }
+})
+
+const claimKey = 'fastly-tick-v2/claim/uptime:slot:60000'
+const slotAckKey = 'fastly-tick-v2/ack/uptime:slot:60000'
+const matchingAck = { version: 1, scheduledForMs: warmSlot, runId: 'uptime:slot:60000' }
+
+test('slot claims allow at most one later-sweep retry even when same-heartbeat retry is enabled', () => {
+  for (const maxAttempts of [1, 2, 3]) {
+    const run = fixture(['uptime'], { sameHeartbeatRetry: true, maxAttempts })
+    const attempts = []
+    function loseReply(request) {
+      attempts.push(Object.fromEntries(request.headers)['x-tick-attempt'])
+      run.accept(request)
+      return { neverHeaders: true }
+    }
+    run.beat(subject, warmSlot, { receive: loseReply })
+    assert.deepEqual(attempts, ['1'])
+    for (let t = warmSlot + sweepMs; t < warmSlot + slotMs; t += sweepMs) run.beat(subject, t, { receive: loseReply })
+    assert.deepEqual(attempts, maxAttempts === 1 ? ['1'] : ['1', '2'])
+    assert.deepEqual(run.slots(), [warmSlot])
+    assert.equal(decodeConditionalKvValue(run.state.get(store, claimKey).wire).status, 'exhausted')
+  }
+})
+
+test('a late ACK or an unreadable ACK check suppresses a retry before dispatch', () => {
+  for (const scenario of ['already-acked', 'acked-during-reservation', 'failed-first-read', 'failed-second-read']) {
+    const run = fixture()
+    run.beat(subject, warmSlot, { receive(request) { return { ...run.accept(request), transportStatus: 1 } } })
+    if (scenario === 'already-acked') seed(run.state, slotAckKey, matchingAck)
+    let reservations = 0, reads = 0, lookup
+    const retry = run.beat(subject, warmSlot + sweepMs, { fault(stage, detail) {
+      if (stage === 'insert' && detail.key === claimKey) {
+        reservations++
+        if (scenario === 'acked-during-reservation') seed(run.state, slotAckKey, matchingAck)
+      }
+      if (stage === 'lookup') lookup = detail.key
+      if (stage === 'lookup_wait_v2' && lookup === slotAckKey) {
+        reads++
+        if ((reads === 1 && scenario === 'failed-first-read') ||
+            (reads === 2 && scenario === 'failed-second-read')) return { status: 1 }
+      }
+    } })
+    const afterReservation = scenario === 'acked-during-reservation' || scenario === 'failed-second-read'
+    assert.equal(reservations, afterReservation ? 1 : 0)
+    assert.equal(retry.outboundRequests.length, 0)
+    assert.deepEqual(run.slots(), [warmSlot])
+  }
+})
+
+test('a live lease or insufficient ACK time prevents a retry of the old slot', () => {
+  for (const scenario of ['live-lease', 'at-deadline', 'slow-reservation']) {
+    const run = fixture()
+    run.beat(subject, warmSlot, { receive(request) { return { ...run.accept(request), transportStatus: 1 } } })
+    if (scenario === 'live-lease') {
+      const claim = run.state.get(store, claimKey)
+      seed(run.state, claimKey, { ...decodeConditionalKvValue(claim.wire), inFlightUntilMs: 67000 }, claim.generation + 1n)
+    }
+    const t = scenario === 'live-lease' ? 65000 : scenario === 'at-deadline' ? 89000 : 88900
+    const retry = run.beat(subject, t, { fault(stage, detail) {
+      if (scenario === 'slow-reservation' && stage === 'insert' && detail.key === claimKey) return { readyDelayMs: 150 }
+    } })
+    const writes = retry.calls.filter(call => call.stage === 'insert' && call.key === claimKey)
+    assert.equal(writes.length, scenario === 'slow-reservation' ? 1 : 0)
+    assert.equal(retry.outboundRequests.length, 0)
+    run.beat(subject, 95000)
+    assert.deepEqual(run.sent, ['uptime:slot:60000', 'uptime:slot:90000'])
+    assert.deepEqual(run.slots(), [60000, 90000])
+  }
+})
+
+test('competing later sweeps contend for one retry in either candidate position', () => {
+  for (const ids of [['uptime', 'peer'], ['peer', 'uptime']]) {
+    const run = fixture(ids)
+    function respond(request) {
+      const id = Object.fromEntries(request.headers)['x-tick-invocation-id']
+      if (id.startsWith('peer:')) return { status: 202, headers: { 'x-tick-invocation-id': id } }
+      return { ...run.accept(request), transportStatus: 1 }
+    }
+    run.beat(subject, warmSlot, { receive: respond })
+    let winner
+    run.beat(subject, warmSlot + sweepMs, { receive: respond, fault(stage, detail) {
+      if (stage === 'insert' && detail.key === claimKey) winner = run.beat(subject, warmSlot + 2 * sweepMs, { receive: respond })
+    } })
+    assert.equal(winner.outboundRequests.length, 1)
+    run.beat(subject, warmSlot + 3 * sweepMs, { receive: respond })
+    assert.equal(run.sent.filter(id => id === matchingAck.runId).length, 2)
+    assert.deepEqual(run.slots(), [warmSlot])
   }
 })
