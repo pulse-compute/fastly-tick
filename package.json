@@ -14,7 +14,7 @@
     "test:admission": "node --test test/admission.test.mjs",
     "test:redelivery": "node --test test/redelivery.test.mjs",
     "test:observability": "node --test test/observability.test.mjs",
-    "test:guard": "node --test test/worker-guard.test.mjs",
+    "test:guard": "node --test test/worker-guard.test.mjs test/soak-observer.test.mjs",
     "test:registry": "node --test test/registry.test.mjs",
     "test:native-registry": "node test/native-registry.mjs",
     "test:dispatch": "node --test test/dispatch.test.mjs",
