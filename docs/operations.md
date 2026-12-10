@@ -299,3 +299,61 @@ Two 45-minute runs on PR #35 used the same dispatch-enabled five-second receiver
 | 30 s | 702/712 (98.60%) | 85/89 | 1 | 15.78 |
 
 At 30 seconds the first complete slot had two receipts. The remaining 88 slots had 700/704 (99.43%). Sampled median claim spacing was 7.04 seconds at 20 seconds and 7.14 seconds at 30 seconds (16 and 9 consecutive intervals respectively). Choose the 30-second starter when coverage across all eight workers matters. Qualify the period again if worker response times, cohort size or receiver profile change.
+
+## Independent soak observer
+
+Run the sampler on a protected operational runner with a persistent evidence directory.
+An external timer invokes it once per interval. A second process or host with read access
+to that directory can check coverage even when the sampler is down. The sampler reads
+Fastly's management API. It records evidence locally and has no probe, repair, or
+service-management operation.
+
+For an eight-worker trial with 30-second worker slots and one sample per minute, use
+a config like the following. Set the IDs to the two stores allocated for the run and set
+the UTC epoch millisecond bounds to the actual measured window.
+
+```json
+{
+  "stateStoreId": "STATESTOREID",
+  "receiptStoreId": "RECEIPTSTOREID",
+  "startMs": 1796874660000,
+  "endMs": 1796961060000,
+  "everyMs": 30000,
+  "intervalMs": 60000,
+  "receiptPrefix": "fastly-tick-fixture/",
+  "workers": ["a", "b", "c", "d", "e", "f", "g", "h"]
+}
+```
+
+For example, this cron entry runs on each UTC minute boundary on a runner with Node
+in its PATH and `FASTLY_API_TOKEN` supplied by its protected environment. Match the
+timer cadence to the configuration. Retain the same absolute evidence path on restart.
+
+```cron
+* * * * * cd /opt/fastly-tick && node scripts/soak-observer.mjs sample /etc/tick/window.json /var/lib/tick/observations
+```
+
+Run the following independently for a checkpoint. It requires the config and evidence
+directory only and prints JSON. Append an optional UTC epoch millisecond cutoff for historical reports.
+Schedule this reader independently if timely alerts are
+required. Alert on `observer=missing-heartbeat` or `sweepState=stalled` or `regressed`.
+
+```sh
+node scripts/soak-observer.mjs status /etc/tick/window.json /var/lib/tick/observations
+```
+
+Each interval has one heartbeat written before either API call. The sweep and receipt
+results are published independently. A delayed receipt scan therefore leaves the
+sweep result visible to the status reader. A repeated timer invocation in the same
+interval preserves the first attempt. A missed interval stays in `gaps` after restart;
+a failed read or missing result for a finished interval appears in `incomplete`.
+Both outputs use the fixed measurement window. If the reader itself cannot access the
+evidence volume, its I/O error requires investigation.
+
+Two consecutive successful sweep reads with the same overdue due time establish
+`stalled`. A missed interval or failed sweep read breaks that comparison. The latest
+successful sweep and receipt evidence carry their observation times even when current
+coverage is unknown. The receipt sample contains the newest completed measured slot
+per worker. It first checks the newest eligible keys with strong GETs and falls back
+to a complete paginated listing on a miss. A failed page invalidates the receipt
+sample. Use the slot census for complete delivery percentages.
