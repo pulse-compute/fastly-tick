@@ -258,19 +258,31 @@ app.get('/__tick/probe', async (ctx) => {
               if (traceDecisions) ctx.state.set('tickAdmissionSchemaTrace', 'fastly_tick.admission route=probe kind=' + probeKind +
                 ' auth=accepted atMs=' + clock.unixEpochMs + ' read=found write=cas result=conflict recheck=invalid-state exit=invalid-state')
               ctx.encodeJson(fresh.value, 'tick.Sweep')
-              // Reuse the candidate rotation only for the exact validated cursor.
-              // A winning peer advances the due time, so its loser stops here.
-              if (fresh.value.version === seen.value.version && fresh.value.nextSweepAtMs === seen.value.nextSweepAtMs &&
-                  fresh.value.rotation === seen.value.rotation && fresh.value.nextWorkerIndex === seen.value.nextWorkerIndex) {
+              // A stale generation may also carry an older deadline and cursor.
+              // Use the fresh value only if it was due at this probe's arrival.
+              const freshValue = fresh.value
+              if (freshValue.version !== 1 || freshValue.nextSweepAtMs < 0 ||
+                  freshValue.nextSweepAtMs > 253402300799999 || freshValue.nextSweepAtMs % 1 !== 0 ||
+                  (freshValue.nextWorkerIndex !== undefined && (freshValue.nextWorkerIndex < 0 ||
+                   freshValue.nextWorkerIndex > 7 || freshValue.nextWorkerIndex % 1 !== 0)) ||
+                  (freshValue.rotation !== undefined && (freshValue.rotation < 0 ||
+                   freshValue.rotation > 839 || freshValue.rotation % 1 !== 0))) {
+                admission = 'invalid-state'
+              } else if (freshValue.nextSweepAtMs <= clock.unixEpochMs) {
                 const retryAt = await ctx.time.now()
                 if (retryAt.status === 'ok' && retryAt.unixEpochMs >= recheck.unixEpochMs &&
                     retryAt.unixEpochMs - clock.unixEpochMs < kvBudgetMs &&
                     retryAt.unixEpochMs + resolutionMs <= 253402300799999) {
                   claimStartedAtMs = retryAt.unixEpochMs
                   nextSweepAtMs = retryAt.unixEpochMs + resolutionMs
+                  let freshCursor = 0
+                  if (freshValue.rotation !== undefined) freshCursor = freshValue.rotation
+                  else if (freshValue.nextWorkerIndex !== undefined) freshCursor = freshValue.nextWorkerIndex
+                  const retryRotation = (freshCursor + 2) % 840
                   const retry = await store.compareAndSwap(key, fresh.generation,
-                    { version: 1, nextSweepAtMs, nextWorkerIndex: nextRotation % 8, rotation: nextRotation })
+                    { version: 1, nextSweepAtMs, nextWorkerIndex: retryRotation % 8, rotation: retryRotation })
                   admission = retry.status
+                  if (retry.status === 'stored') workerIndex = freshCursor
                   if (traceDecisions) {
                     write = 'cas-retry'
                     writeResult = retry.status

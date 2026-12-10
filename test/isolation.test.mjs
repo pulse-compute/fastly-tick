@@ -105,6 +105,27 @@ test('slot claims deliver each fresh slot once while the legacy read stays stale
   replay(subject, { stale: true, expectStall: false })
 })
 
+test('sweep conflict recovery dispatches from the fresh cursor', () => {
+  const run = fixture(['first', 'second', 'uptime', 'peer'])
+  const stale = authority({ version: 1, nextSweepAtMs: warmSlot - 10000, rotation: 0 }, 99n).get(store, sweepKey)
+  seed(run.state, sweepKey, { version: 1, nextSweepAtMs: warmSlot, rotation: 2 }, 100n)
+  let sweepReads = 0
+  const result = run.beat(subject, warmSlot, {
+    fault(stage, detail) {
+      if (stage === 'lookup' && detail.key === sweepKey && ++sweepReads === 1) return { observation: stale }
+    },
+    receive(request) {
+      const id = Object.fromEntries(request.headers)['x-tick-invocation-id']
+      return id.startsWith('uptime:') ? run.accept(request) : { status: 202, headers: { 'x-tick-invocation-id': id } }
+    },
+  })
+  assert.equal(result.headers['x-tick-admission'], 'admitted')
+  assert.equal(result.headers['x-tick-acks'], '2')
+  assert.equal(sweepReads, 2)
+  assert.deepEqual(run.sent, [`uptime:slot:${warmSlot}`, `peer:slot:${warmSlot}`])
+  assert.deepEqual(run.slots(), [warmSlot])
+})
+
 test('two admitted receivers racing for the same slot produce one callback and receipt', () => {
   const run = fixture()
   let winner
