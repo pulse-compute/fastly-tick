@@ -28,3 +28,5 @@ The observer stopped after the 06:52:15 heartbeat, which had no results. It resu
 **Verdict:** The durable evidence shows two-hour delivery without a consecutive worker-slot miss. Sweep continuity is inconclusive because of the observer interruptions. Closeout verified that the isolated entry, receiver and worker were inactive and retained both evidence stores.
 
 [Final census, observer ledger and minute counters (gzip JSON)](final.json.gz) · [Receiver build, hosted package hashes and warm-up evidence](startup.json)
+
+[Follow-up sweep cadence replay](sweep-cadence.md) reproduces a scheduler timing loss shared by the incident and LIVE-04 builds under healthy simulated KV.
