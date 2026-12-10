@@ -1,0 +1,140 @@
+{
+  "scope": "Isolated Fastly QA: two harness-issued authenticated GETs per receiver; independent receiver and worker stores, shared worker package bytes; direct named TLS backend.",
+  "workerSha256": "3e2842036ab3f215bb3fa4d9fb304578203e7698b03bc634e250389f59b420a7",
+  "arms": {
+    "incident": {
+      "seed": {
+        "version": 1,
+        "nextSweepAtMs": 1796877120197,
+        "nextWorkerIndex": 6,
+        "rotation": 726
+      },
+      "samples": [
+        {
+          "http": 200,
+          "admission": "admitted",
+          "next-sweep-at-ms": "1796883556340",
+          "dispatch": "acked",
+          "registry": "ready",
+          "sends": "2",
+          "acks": "2",
+          "response-elapsed-ms": "2408",
+          "observed-at-ms": "1796883551334",
+          "probe-kind": "healthcheck",
+          "sweepAfter": {
+            "version": 1,
+            "nextSweepAtMs": 1796883556340,
+            "nextWorkerIndex": 0,
+            "rotation": 728
+          }
+        },
+        {
+          "http": 200,
+          "admission": "admitted",
+          "next-sweep-at-ms": "1796883572516",
+          "dispatch": "acked",
+          "registry": "ready",
+          "sends": "2",
+          "acks": "2",
+          "response-elapsed-ms": "2236",
+          "observed-at-ms": "1796883567462",
+          "probe-kind": "healthcheck",
+          "sweepAfter": {
+            "version": 1,
+            "nextSweepAtMs": 1796883572516,
+            "nextWorkerIndex": 2,
+            "rotation": 730
+          }
+        }
+      ],
+      "stateKeys": [
+        "fastly-tick-v1/sweep",
+        "fastly-tick-v1/workers",
+        "fastly-tick-v2/ack/a:slot:1796883540000",
+        "fastly-tick-v2/ack/b:slot:1796883540000",
+        "fastly-tick-v2/ack/g:slot:1796883540000",
+        "fastly-tick-v2/ack/h:slot:1796883540000",
+        "fastly-tick-v2/claim/a:slot:1796883540000",
+        "fastly-tick-v2/claim/b:slot:1796883540000",
+        "fastly-tick-v2/claim/g:slot:1796883540000",
+        "fastly-tick-v2/claim/h:slot:1796883540000"
+      ],
+      "receiptsKeys": [
+        "audit/a:slot:1796883540000/1",
+        "audit/b:slot:1796883540000/1",
+        "audit/g:slot:1796883540000/1",
+        "audit/h:slot:1796883540000/1",
+        "fastly-tick-fixture/a:slot:1796883540000",
+        "fastly-tick-fixture/b:slot:1796883540000",
+        "fastly-tick-fixture/g:slot:1796883540000",
+        "fastly-tick-fixture/h:slot:1796883540000"
+      ],
+      "receiverSha256": "625d0caff06c1dab9bc50807bde1bd9d91cc78bdea5b358d10e6602503f714e1"
+    },
+    "current": {
+      "seed": {
+        "version": 1,
+        "nextSweepAtMs": 1796877120197,
+        "nextWorkerIndex": 6,
+        "rotation": 726
+      },
+      "samples": [
+        {
+          "http": 200,
+          "admission": "admitted",
+          "next-sweep-at-ms": "1796883559270",
+          "dispatch": "acked",
+          "registry": "ready",
+          "sends": "2",
+          "acks": "2",
+          "response-elapsed-ms": "2067",
+          "observed-at-ms": "1796883554264",
+          "probe-kind": "healthcheck",
+          "sweepAfter": {
+            "version": 1,
+            "nextSweepAtMs": 1796883559270,
+            "nextWorkerIndex": 0,
+            "rotation": 728
+          }
+        },
+        {
+          "http": 200,
+          "admission": "admitted",
+          "next-sweep-at-ms": "1796883573314",
+          "dispatch": "acked",
+          "registry": "budget-exhausted",
+          "sends": "1",
+          "acks": "1",
+          "response-elapsed-ms": "1779",
+          "observed-at-ms": "1796883568261",
+          "probe-kind": "healthcheck",
+          "sweepAfter": {
+            "version": 1,
+            "nextSweepAtMs": 1796883573314,
+            "nextWorkerIndex": 2,
+            "rotation": 730
+          }
+        }
+      ],
+      "stateKeys": [
+        "fastly-tick-v1/sweep",
+        "fastly-tick-v1/workers",
+        "fastly-tick-v2/ack/b:slot:1796883540000",
+        "fastly-tick-v2/ack/g:slot:1796883540000",
+        "fastly-tick-v2/ack/h:slot:1796883540000",
+        "fastly-tick-v2/claim/b:slot:1796883540000",
+        "fastly-tick-v2/claim/g:slot:1796883540000",
+        "fastly-tick-v2/claim/h:slot:1796883540000"
+      ],
+      "receiptsKeys": [
+        "audit/b:slot:1796883540000/1",
+        "audit/g:slot:1796883540000/1",
+        "audit/h:slot:1796883540000/1",
+        "fastly-tick-fixture/b:slot:1796883540000",
+        "fastly-tick-fixture/g:slot:1796883540000",
+        "fastly-tick-fixture/h:slot:1796883540000"
+      ],
+      "receiverSha256": "ff3abc53e3224cbf8cb4937dcc4a9bb4c35e95e7e618f28dcf4f5d3fd3b56170"
+    }
+  }
+}
