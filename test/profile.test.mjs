@@ -6,9 +6,9 @@ import test, { after } from 'node:test'
 import { parseEvent, summarize } from '../scripts/observe.mjs'
 import { authority, execute, token } from './admission-fixture.mjs'
 import { enabledReceiver, worker, workerToken, workerUrl } from './dispatch-fixture.mjs'
-import { ackRecord, delivery, deliveryKey, entry, registry, registryKey, registryState, seed } from './registry-fixture.mjs'
+import { ackKey, ackRecord, record, delivery, deliveryKey, entry, registry, registryKey, registryState, seed } from './registry-fixture.mjs'
 
-const fast = enabledReceiver({ timingProfile: 'five-second' })
+const fast = enabledReceiver({ timingProfile: 'five-second', traceDecisions: true })
 const standard = enabledReceiver()
 after(() => { fast.cleanup(); standard.cleanup() })
 const secrets = { TICK_PROBE_TOKEN: token, UPTIME_TICK_TOKEN: workerToken }
@@ -255,4 +255,75 @@ test('the unattended guard recovers a repeatedly stale reservation and the worke
   heartbeat()
   assert.deepEqual(sent, [40000, 60000, 140000].map(t => 'uptime:slot:' + t))
   assert.ok(workerState.get('worker_state', 'fastly-tick-fixture/uptime:slot:140000'))
+})
+
+test('decision trace isolates a stale generation from an advancing peer in either position', () => {
+  for (const ids of [['stalled', 'control'], ['control', 'stalled']]) {
+    const state = registryState(registry(ids.map(id => entry(id))))
+    const key = deliveryKey('stalled')
+    const pending = record('stalled', { status: 'pending', inFlightUntilMs: 62000 })
+    seed(state, key, pending, 0xabcdef123456n)
+    const staleRead = state.get('tick_state', key)
+    seed(state, key, pending, 0xabcdef123457n)
+    seed(state, ackKey('stalled'), { version: 1, runId: pending.runId, scheduledForMs: 60000 })
+    const logs = []
+    const result = probe(fast.binary, state, 120000, { status: 202, headers: { 'x-tick-invocation-id': 'control:slot:120000' } }, {
+      onLogWrite(line) { if (line.includes('fastly_tick.decision')) logs.push(line.trim()) },
+      fault(stage, detail) { if (stage === 'lookup' && detail.key === key) return { observation: staleRead } },
+    })
+    assert.equal(logs.length, 2)
+    const stalled = ids.indexOf('stalled')
+    const control = ids.indexOf('control')
+    assert.ok(logs[stalled].includes('workerIndex=' + stalled + ' position=' + (stalled + 1)))
+    assert.match(logs[stalled], /targetSlotMs=120000 deliveryRead=found observedSlotMs=60000 generationTag=123456 inFlightUntilMs=62000 ack=match reservation=conflict elapsedMs=\d+ cutoffMs=\d+$/)
+    assert.ok(logs[control].includes('workerIndex=' + control + ' position=' + (control + 1)))
+    assert.match(logs[control], /deliveryRead=not-found observedSlotMs=-1 generationTag=- inFlightUntilMs=-1 ack=not-checked reservation=stored/)
+    assert.equal(result.outboundRequests.length, 1)
+    assert.equal(delivery(state, 'control').scheduledForMs, 120000)
+    assert.equal(delivery(state, 'control').status, 'acked')
+    assert.equal(state.get('tick_state', key).generation, 0xabcdef123457n)
+    assert.ok(logs.every(line => !line.includes('abcdef') && !line.includes(token) && !line.includes(workerToken)))
+  }
+})
+
+test('decision trace distinguishes a preparation cutoff from a CAS conflict and is opt-in', () => {
+  function slowRead(binary) {
+    const state = registryState(registry([entry('slow'), entry('peer')]))
+    const logs = []
+    const result = probe(binary, state, 120000, {}, {
+      onLogWrite(line) { if (line.includes('fastly_tick.decision')) logs.push(line.trim()) },
+      fault(stage, detail) { if (stage === 'lookup' && detail.key === deliveryKey('slow')) return { readyDelayMs: 1600 } },
+    })
+    assert.equal(result.outboundRequests.length, 0)
+    assert.ok(!result.calls.some(call => call.stage === 'insert' && call.key.includes('/delivery/')))
+    return logs
+  }
+  const logs = slowRead(fast.binary)
+  assert.equal(logs.length, 2)
+  assert.match(logs[0], /reservation=write-fence elapsedMs=1600 cutoffMs=1500$/)
+  assert.match(logs[1], /deliveryRead=not-read .*reservation=read-fence elapsedMs=1600 cutoffMs=1500$/)
+  assert.deepEqual(slowRead(standard.binary), [])
+})
+
+test('a concurrent winner leaves a newer delivery that can be correlated with the losing trace', () => {
+  const state = registryState(registry([entry('racing')]))
+  const key = deliveryKey('racing')
+  seed(state, key, record('racing'), 0x123456n)
+  const winner = record('racing', { runId: 'racing:slot:120000', scheduledForMs: 120000 })
+  const logs = []
+  const result = probe(fast.binary, state, 120000, {}, {
+    onLogWrite(line) { if (line.includes('fastly_tick.decision')) logs.push(line.trim()) },
+    fault(stage, detail) {
+      if (stage === 'insert' && detail.key === key) seed(state, key, winner, 0x123457n)
+    },
+  })
+  assert.equal(logs.length, 1)
+  assert.match(logs[0], /generationTag=123456 .*ack=not-checked reservation=conflict/)
+  assert.deepEqual(delivery(state, 'racing'), winner)
+  assert.equal(result.outboundRequests.length, 0)
+  probe(fast.binary, state, 125000, {}, {
+    onLogWrite(line) { if (line.includes('fastly_tick.decision')) logs.push(line.trim()) },
+  })
+  assert.equal(logs.length, 2)
+  assert.match(logs[1], /observedSlotMs=120000 generationTag=123457 .*reservation=skipped/)
 })
