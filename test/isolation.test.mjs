@@ -10,8 +10,11 @@ const build = process.env.TICK_ISO_BASELINE_WASM
   : enabledReceiver({ timingProfile: 'five-second', traceDecisions: true })
 after(() => build.cleanup())
 const baseline = build.binary
-const candidate = process.env.TICK_ISO_CANDIDATE_WASM && readFileSync(process.env.TICK_ISO_CANDIDATE_WASM)
-const subject = candidate || baseline
+const slotBuild = process.env.TICK_ISO_CANDIDATE_WASM
+  ? { binary: readFileSync(process.env.TICK_ISO_CANDIDATE_WASM), cleanup() {} }
+  : enabledReceiver({ timingProfile: 'five-second', slotClaims: true })
+after(() => slotBuild.cleanup())
+const subject = slotBuild.binary
 const slotMs = 30000
 const sweepMs = 5000
 const warmSlot = 60000
@@ -20,8 +23,8 @@ const key = deliveryKey('uptime')
 
 // Each experiment has independent receiver and worker stores. Send the actual
 // receiver request to the emitted worker and return its actual response headers.
-function fixture() {
-  const state = registryState(registry([entry('uptime', { everyMs: slotMs })]))
+function fixture(ids = ['uptime']) {
+  const state = registryState(registry(ids.map(id => entry(id, { everyMs: slotMs }))))
   const receipts = authority()
   const sent = []
   function accept(request) {
@@ -98,11 +101,9 @@ test('legacy receiver loses all 18 stale reservations across three fresh slots',
 test('fresh-read control accepts each of the three slots on its first sweep', () => {
   replay(baseline, { stale: false, expectStall: false })
 })
-if (candidate) {
-  test('candidate accepts each fresh slot once while the legacy read stays stale', () => {
-    replay(candidate, { stale: true, expectStall: false })
-  })
-}
+test('slot claims deliver each fresh slot once while the legacy read stays stale', () => {
+  replay(subject, { stale: true, expectStall: false })
+})
 
 test('two admitted receivers racing for the same slot produce one callback and receipt', () => {
   const run = fixture()
@@ -153,4 +154,65 @@ test('a callback arriving across a slot boundary cannot acknowledge the new invo
   assert.equal(retry.headers['x-tick-dispatch'], 'acked')
   assert.deepEqual(run.sent, ['uptime:slot:60000', 'uptime:slot:90000', 'uptime:slot:90000'])
   assert.deepEqual(run.slots(), [warmSlot, warmSlot + slotMs])
+})
+
+test('both positions persist separate slot ACKs and advance without reading the prior claim', () => {
+  const ids = ['uptime', 'peer']
+  const run = fixture(ids)
+  const slotKey = (kind, id, slot) => 'fastly-tick-v2/' + kind + '/' + id + ':slot:' + slot
+  function receive(request) {
+    const id = Object.fromEntries(request.headers)['x-tick-invocation-id']
+    return id.startsWith('uptime:') ? run.accept(request) : { status: 202, headers: { 'x-tick-invocation-id': id } }
+  }
+  for (const slot of [warmSlot, warmSlot + slotMs]) {
+    const accepted = run.beat(subject, slot, { receive, fault: perItemWriteLimit() })
+    for (const id of ids) {
+      const claim = run.state.get(store, slotKey('claim', id, slot))
+      const ack = run.state.get(store, slotKey('ack', id, slot))
+      assert.equal(decodeConditionalKvValue(claim.wire).attempts, 1)
+      assert.deepEqual(decodeConditionalKvValue(ack.wire), { version: 1, runId: id + ':slot:' + slot, scheduledForMs: slot })
+    }
+    const writes = accepted.calls.filter(call => call.stage === 'insert' && call.key.startsWith('fastly-tick-v2/'))
+    assert.equal(writes.length, 4)
+    const again = run.beat(subject, slot + sweepMs, { receive })
+    assert.equal(again.outboundRequests.length, 0)
+    assert.ok(!again.calls.some(call => call.stage === 'insert' && call.key.startsWith('fastly-tick-v2/')))
+    if (slot > warmSlot) {
+      assert.ok(![...accepted.calls, ...again.calls].some(call => call.key?.endsWith(':slot:' + warmSlot)))
+    }
+    const response = execute({ binary: subject, state: run.state, nowMs: slot + sweepMs,
+      path: '/__tick/status', headers: { 'x-tick-probe-token': token, 'x-tick-worker-id': 'uptime' } })
+    const status = JSON.parse(response.response.body)
+    assert.equal(status.scope, 'current-slot')
+    assert.equal(status.deliveryStatus, 'acked')
+    assert.equal(status.scheduledForMs, slot)
+  }
+  assert.deepEqual(run.slots(), [warmSlot, warmSlot + slotMs])
+})
+
+test('a stale missing claim at the current slot cannot authorize a second first attempt', () => {
+  const run = fixture()
+  run.beat(subject, warmSlot)
+  let lookupKey
+  const result = run.beat(subject, warmSlot + sweepMs, { fault(stage, detail) {
+    if (stage === 'lookup') lookupKey = detail.key
+    if (stage === 'lookup_wait_v2' && lookupKey === 'fastly-tick-v2/claim/uptime:slot:60000') return { kvError: 3 }
+  } })
+  assert.ok(result.calls.some(call => call.stage === 'insert' && call.key.startsWith('fastly-tick-v2/claim/')))
+  assert.equal(result.outboundRequests.length, 0)
+  assert.deepEqual(run.sent, ['uptime:slot:60000'])
+})
+
+test('an uncertain initial claim suppresses the send whether the write committed or failed', () => {
+  for (const commit of [true, false]) {
+    const run = fixture()
+    const result = run.beat(subject, warmSlot, { fault(stage, detail) {
+      if (stage === 'insert' && detail.key.startsWith('fastly-tick-v2/claim/')) return { status: 1, commit }
+    } })
+    assert.equal(result.outboundRequests.length, 0)
+    assert.deepEqual(run.slots(), [])
+    assert.equal(Boolean(run.state.get(store, 'fastly-tick-v2/claim/uptime:slot:60000')), commit)
+    run.beat(subject, warmSlot + slotMs)
+    assert.deepEqual(run.slots(), [warmSlot + slotMs])
+  }
 })
