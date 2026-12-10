@@ -205,6 +205,29 @@ Each invocation samples via the management API and checks the active version's `
 
 The receiver emits `fastly_tick.selection` when a conditional delivery reservation fails. Correlate its `atMs` with the sweep outcome. Its zero-based `workerIndex` identifies the entry in the registry observed by that receiver. The line contains the delivery read result, observed slot, lease deadline, target slot and reservation result. Capture the corresponding registry revision when investigating. A losing sweep never reaches these reservation sites.
 
+#### Capture a stalled worker and an advancing peer
+
+For an isolation build, set `"traceDecisions": true` in the receiver build-profile JSON alongside the existing timing and dispatch settings. Build with `node scripts/build-profile.mjs CONFIG.json NEW_DIRECTORY`. Check `dist/receiver-settings.json` in the output for the flag and Wasm digest. Tracing defaults to off.
+
+In receiver stdout, select `fastly_tick.decision`. A completed candidate evaluation emits one line, including successful reservations and skips. Group lines by sweep timestamp and map `workerIndex` to the zero-based entry in the captured registry revision. `position` is the order evaluated within this sweep. Use the worker's durable receipt to confirm acceptance after a stored reservation.
+
+| Field | Interpretation |
+| --- | --- |
+| `targetSlotMs`, `observedSlotMs`, `inFlightUntilMs` | Target UTC slot, delivery slot returned by KV, and its lease deadline, all in epoch milliseconds. Missing observations use −1. |
+| `generationTag` | Last six hex digits of the observed Native KV generation. Compare to the low 24 bits of an independently read management generation. A difference distinguishes versions. Matching tags can collide. A dash means unavailable. |
+| `ack` | `match` or `mismatch` against the observed delivery, the fallback read outcome, `not-checked`, or `budget-skipped`. |
+| `reservation` | The conditional write outcome, `prepared` for an existing dispatch-disabled preparation, `skipped` when no write was attempted, or the read/write fence that prevented preparation. |
+| `elapsedMs`, `cutoffMs` | Time since sweep start at the last sampled delivery read/write gate, and its preparation cutoff. A negative elapsed value indicates an unavailable or regressed clock. Second-position retries also have lease and slot-end fences. |
+
+A stale read and a racing writer can both return `conflict`. Compare consecutive decisions with time-aligned management observations. Repeated observations of an older tag while authority stays ahead support a stale read. A newly committed slot followed by the receiver observing its new generation supports a racing writer. A read/write fence with elapsed time at or above the cutoff identifies budget exhaustion before reservation. Missing lines leave that decision unknown.
+
+The Native ABI fixture captured this pair in one sweep at 120000 ms. The host supplied a stale delivery generation for worker 0 and accepted the current conditional write for worker 1.
+
+| Worker index | Target slot | Observed slot | Generation tag | Lease deadline | Fallback ACK | Reservation | Verified outcome |
+| --- | ---: | ---: | --- | ---: | --- | --- | --- |
+| 0 | 120000 | 60000 | `123456` | 62000 | match | conflict | Zero sends for this worker. Authority retained generation ending in `123457`. |
+| 1 | 120000 | −1 | — | −1 | not-checked | stored | One callback and matching ACK for slot 120000. |
+
 Repair rechecks the binding and observed records, reserves the stuck slot in `fastly-tick-ops-v1/<environment>/repair/<worker>`, then re-reads the records before submitting the exact bytes with the verified generation and `background_fetch=false`. A conditional insert or update of that one journal key coordinates all runners sharing the environment and store. Preserve it across restarts and releases. Its slot only advances. A conflict or lost response can consume the one allowed repair without refreshing the delivery. Re-run observation after an interruption. Preserve the evidence if a slot stays stuck.
 
 `recovered` requires a newer slot with durable acceptance. For an attempted pending delivery, the guard also accepts a version-one ACK record matching the worker, slot and invocation ID. The recovery result identifies the ACK source. Repair polls for one more window and records the observed ACK in its journal. A later run can confirm an ACK missed during that window. A newer pending slot or an accepted PUT alone leaves recovery unconfirmed. Investigate worker ACK mismatches against the receiver and worker invocation ID. Worker application progress has its own durable checkpoints.

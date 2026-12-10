@@ -19,10 +19,10 @@ export const runId = 'uptime:slot:60000'
 export const workerUrl = 'https://uptime.example.com/__tick/run'
 const workerWasm = join(root, 'fixtures/worker/dist/bin/main.wasm')
 
-export function enabledReceiver({ shared = process.env.FASTLY_TICK_TEST_RECEIVER, timingProfile = 'standard' } = {}) {
+export function enabledReceiver({ shared = process.env.FASTLY_TICK_TEST_RECEIVER, timingProfile = 'standard', traceDecisions = false } = {}) {
   // The suite runner owns this temporary build; standalone commands still build
   // their own variant. Never silently fall back if shared bytes are missing/stale.
-  if (shared && timingProfile === 'standard') {
+  if (shared && timingProfile === 'standard' && !traceDecisions) {
     const binary = readFileSync(shared)
     assert.equal(createHash('sha256').update(binary).digest('hex'), process.env.FASTLY_TICK_TEST_RECEIVER_SHA256)
     return { binary, wasmPath: shared, cleanup() {} }
@@ -30,7 +30,7 @@ export function enabledReceiver({ shared = process.env.FASTLY_TICK_TEST_RECEIVER
   const directory = mkdtempSync(join(tmpdir(), 'fastly-tick-dispatch-'))
   try {
     const output = join(directory, 'receiver')
-    buildReceiver(output, { timingProfile, dispatchEnabled: true })
+    buildReceiver(output, { timingProfile, dispatchEnabled: true, traceDecisions })
     const wasmPath = join(output, 'dist/bin/main.wasm')
     return { binary: readFileSync(wasmPath), wasmPath, cleanup: () => rmSync(directory, { recursive: true, force: true }) }
   } catch (error) {
