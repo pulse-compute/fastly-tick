@@ -1,0 +1,54 @@
+{
+  "receiverSha256": "f9873fe7001af240d331722a2ba6a0b66709901bd1b73bdd0bc92205b380f231",
+  "workerSha256": "3e2842036ab3f215bb3fa4d9fb304578203e7698b03bc634e250389f59b420a7",
+  "trials": [
+    {
+      "condition": "stale-generation",
+      "frozenProbes": 12,
+      "firstRecoveredAtMs": 1796877210000,
+      "sends": [
+        "g:slot:1796877210000",
+        "h:slot:1796877210000",
+        "b:slot:1796877210000",
+        "a:slot:1796877210000",
+        "d:slot:1796877210000",
+        "c:slot:1796877210000",
+        "f:slot:1796877210000",
+        "e:slot:1796877210000"
+      ],
+      "racePairs": 5
+    },
+    {
+      "condition": "write-conflict",
+      "frozenProbes": 12,
+      "firstRecoveredAtMs": 1796877210000,
+      "sends": [
+        "g:slot:1796877210000",
+        "h:slot:1796877210000",
+        "b:slot:1796877210000",
+        "a:slot:1796877210000",
+        "d:slot:1796877210000",
+        "c:slot:1796877210000",
+        "f:slot:1796877210000",
+        "e:slot:1796877210000"
+      ],
+      "racePairs": 5
+    },
+    {
+      "condition": "read-budget",
+      "frozenProbes": 12,
+      "firstRecoveredAtMs": 1796877210000,
+      "sends": [
+        "g:slot:1796877210000",
+        "h:slot:1796877210000",
+        "b:slot:1796877210000",
+        "a:slot:1796877210000",
+        "d:slot:1796877210000",
+        "c:slot:1796877210000",
+        "f:slot:1796877210000",
+        "e:slot:1796877210000"
+      ],
+      "racePairs": 5
+    }
+  ]
+}

@@ -228,7 +228,7 @@ app.get('/__tick/probe', async (ctx) => {
       const nextRotation = (workerIndex + 2) % 840
       const candidate = { version: 1, nextSweepAtMs, nextWorkerIndex: nextRotation % 8, rotation: nextRotation }
       // A read only filters. The opaque storage generation arbitrates the write.
-      // No unconditional writes, TTL, deletion, or retry within this heartbeat.
+      let claimStartedAtMs = beforeClaim.unixEpochMs
       if (seen.status === 'not-found') {
         const claim = await store.insertIfAbsent(key, candidate)
         if (traceDecisions) {
@@ -245,12 +245,48 @@ app.get('/__tick/probe', async (ctx) => {
           if (claim.status === 'not-stored') writeResult = claim.status + '/' + claim.reason
         }
         admission = claim.status
+        // A definitely rejected CAS on a sweep overdue by a whole cadence can
+        // be a transient stale generation. Recheck once within the same budget.
+        if (claim.status === 'conflict' && clock.unixEpochMs - seen.value.nextSweepAtMs >= resolutionMs) {
+          const recheck = await ctx.time.now()
+          if (recheck.status === 'ok' && recheck.unixEpochMs >= beforeClaim.unixEpochMs &&
+              recheck.unixEpochMs - clock.unixEpochMs < kvBudgetMs) {
+            const fresh = await store.getVersioned(key)
+            if (traceDecisions) ctx.log.info('fastly_tick.sweep_recheck atMs=' + clock.unixEpochMs +
+              ' firstWrite=conflict read=' + fresh.status)
+            if (fresh.status === 'found') {
+              if (traceDecisions) ctx.state.set('tickAdmissionSchemaTrace', 'fastly_tick.admission route=probe kind=' + probeKind +
+                ' auth=accepted atMs=' + clock.unixEpochMs + ' read=found write=cas result=conflict recheck=invalid-state exit=invalid-state')
+              ctx.encodeJson(fresh.value, 'tick.Sweep')
+              // Reuse the candidate rotation only for the exact validated cursor.
+              // A winning peer advances the due time, so its loser stops here.
+              if (fresh.value.version === seen.value.version && fresh.value.nextSweepAtMs === seen.value.nextSweepAtMs &&
+                  fresh.value.rotation === seen.value.rotation && fresh.value.nextWorkerIndex === seen.value.nextWorkerIndex) {
+                const retryAt = await ctx.time.now()
+                if (retryAt.status === 'ok' && retryAt.unixEpochMs >= recheck.unixEpochMs &&
+                    retryAt.unixEpochMs - clock.unixEpochMs < kvBudgetMs &&
+                    retryAt.unixEpochMs + resolutionMs <= 253402300799999) {
+                  claimStartedAtMs = retryAt.unixEpochMs
+                  nextSweepAtMs = retryAt.unixEpochMs + resolutionMs
+                  const retry = await store.compareAndSwap(key, fresh.generation,
+                    { version: 1, nextSweepAtMs, nextWorkerIndex: nextRotation % 8, rotation: nextRotation })
+                  admission = retry.status
+                  if (traceDecisions) {
+                    write = 'cas-retry'
+                    writeResult = retry.status
+                    if (retry.status === 'not-stored') writeResult = retry.status + '/' + retry.reason
+                  }
+                }
+              }
+            }
+          }
+        }
       }
       if (admission === 'stored') {
         const afterClaim = await ctx.time.now()
         if (afterClaim.status !== 'ok') {
           admission = 'clock-unavailable'
-        } else if (afterClaim.unixEpochMs < beforeClaim.unixEpochMs ||
+        } else if (afterClaim.unixEpochMs < claimStartedAtMs ||
                    afterClaim.unixEpochMs - clock.unixEpochMs >= kvBudgetMs) {
           admission = 'claimed-too-late'
         } else {
