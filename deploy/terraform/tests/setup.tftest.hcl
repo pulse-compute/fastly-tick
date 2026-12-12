@@ -134,6 +134,17 @@ run "direct_worker_compatibility" {
 run "shared_entry_five_second" {
   # A multi-backend set includes computed fields. Resolve them in mock state only.
   command = apply
+  # Keep resource_link set identities stable across the mock plan and apply.
+  override_resource {
+    target          = fastly_kvstore.tick_state
+    override_during = plan
+    values          = { id = "cccccccccccccccccccccc" }
+  }
+  override_resource {
+    target          = fastly_secretstore.tick_secrets
+    override_during = plan
+    values          = { id = "dddddddddddddddddddddd" }
+  }
   override_resource {
     target          = fastly_service_compute.receiver
     override_during = plan
