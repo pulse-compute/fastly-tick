@@ -285,6 +285,35 @@ test('a late ACK or an unreadable ACK check suppresses a retry before dispatch',
   }
 })
 
+// The QA traces crossed the old 500 ms reservation allowance with a full
+// ACK and settlement window still available. Exercise both native send sites.
+for (const [position, readMs, writeMs] of [[1, 450, 807], [2, 1223, 605]]) {
+  test('slot claim covers a slow reservation in position ' + position, () => {
+    for (const [delayMs, shouldSend] of [[writeMs, true], [2499 - readMs, true], [2500 - readMs, false]]) {
+      const run = fixture(position === 1 ? ['uptime'] : ['peer', 'uptime'])
+      const result = run.beat(subject, warmSlot, {
+        fault(stage, detail) {
+          if (detail.key !== claimKey) return
+          if (stage === 'lookup') return { readyDelayMs: readMs }
+          if (stage === 'insert') return { readyDelayMs: delayMs }
+        },
+        receive(request) {
+          const id = Object.fromEntries(request.headers)['x-tick-invocation-id']
+          if (id.startsWith('peer:')) return { status: 202, headers: { 'x-tick-invocation-id': id } }
+          return run.accept(request)
+        },
+      })
+      assert.equal(run.sent.includes('uptime:slot:60000'), shouldSend, 'elapsed ' + (readMs + delayMs))
+      assert.deepEqual(run.slots(), shouldSend ? [warmSlot] : [])
+      assert.equal(Boolean(run.state.get(store, slotAckKey)), shouldSend)
+      assert.equal(result.headers['x-tick-acks'], String(position - 1 + Number(shouldSend)))
+      const claim = decodeConditionalKvValue(run.state.get(store, claimKey).wire)
+      assert.equal(claim.inFlightUntilMs, warmSlot + 3500)
+      assert.ok(claim.inFlightUntilMs < claim.nextAttemptAtMs)
+    }
+  })
+}
+
 test('a live lease or insufficient ACK time prevents a retry of the old slot', () => {
   for (const scenario of ['live-lease', 'at-deadline', 'slow-reservation']) {
     const run = fixture()

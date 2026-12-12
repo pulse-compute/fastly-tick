@@ -16,14 +16,17 @@ Implement the pass rules in the entry's receive VCL before any default backend s
 
 For this topology, set the fixed worker fetch URL in `src/index.ts` and its static binding in `.pulse/config.ts` to the entry hostname. Point the receiver's named `uptime` backend at that entry. On the entry, the worker backend must point to the **direct worker origin**. Pointing it back at the entry would loop. A deployment can keep the receiver and worker origin names addressable for direct diagnostics under their existing authentication requirements.
 
-The [Terraform module](terraform.md) and the standalone setup below provision the direct-worker baseline with a dedicated trigger. Neither installs these entry routes. To adopt the shared entry, configure both origins and routes in the VCL service's owning infrastructure, review the receiver package and backend binding, and keep only the intended production health check active. Simply aliasing the trigger domain or setting `worker_host` to `trigger_host` in the stock module does not implement this topology.
+The [Terraform module](terraform.md) installs both origins and these routes with `shared_entry = true`. Its default and the standalone script below retain direct dispatch. If a different system owns the entry, configure the same routes there and keep only one intended health check active.
+
+Before starting a shared-entry qualification, read back the **active** receiver's `uptime` backend. Its address, Host override, SNI and certificate hostname must all match the entry. Check that the entry has two distinct origins, with a health check only on the receiver. Reject a direct-to-worker binding even if the bootstrap produces a valid ACK. That ACK proves worker reachability but says nothing about traffic returning to the entry.
 
 ## Verifying the flywheel
 
 1. With dispatch off, smoke the direct authenticated receiver and confirm the entry's synthetic warm route, protected status, and 404 for a client probe. An unauthenticated worker POST must be rejected by the worker. Warm the entry once per available vantage point.
 2. Watch receiver stdout for healthcheck-tagged arrivals and compare multiple direct status samples for advancing sweep deadlines. A direct manual probe can claim work and confound the observation. Status reads through the entry also generate traffic there.
 3. With a reviewed dispatch-enabled build and one eligible worker, correlate a receiver send, a worker POST through the entry and a newer durably ACKed slot. Stop manual entry traffic, observe additional slots and repeat after redeploy. If the clock goes quiet, warm the entry once and verify both sweep and worker progress.
-4. To measure truly idle behavior, run a separate multi-day observation with dispatch off and no requests to the entry after initial warm-up. Use receiver logs or direct read-only status. Record service versions, profile, elapsed time, merged arrival gaps and sweep movement. An active worker feeding the entry tests a different operating condition.
+4. For an unattended qualification, observe beyond one hour after the last manual entry request. Record entry request counts, receiver arrivals, sweep advances, worker receipts and durable ACKs separately. A previous direct-worker trial went quiet near that boundary. The timing alone does not identify the cause. Keep status reads off the entry during measurement.
+5. To measure truly idle behavior, run a separate multi-day observation with dispatch off and no requests to the entry after initial warm-up. Use receiver logs or direct read-only status. Record service versions, profile, elapsed time, merged arrival gaps and sweep movement. An active worker feeding the entry tests a different operating condition.
 
 ## Standalone dedicated trigger setup
 

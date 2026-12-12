@@ -142,7 +142,7 @@ For local HTTP tests, install **Viceroy 0.21.1** and run `PULSE_VICEROY_BIN=/abs
 
 ## Deploy
 
-**Infrastructure as code:** the [Terraform module](docs/terraform.md) provisions the receiver, its stores and a dedicated trigger as inactive drafts. **Manual:** follow the steps below. Either way, the shared-entry flywheel routes live in your own VCL; see [recommended routing](docs/trigger.md#recommended-production-routing).
+**Infrastructure as code:** the [Terraform module](docs/terraform.md) provisions the receiver, its stores and a dedicated trigger as inactive drafts. The example enables `shared_entry = true` to install the worker origin and entry snippets. Existing deployments default to direct dispatch. **Manual setup** follows below. See [recommended routing](docs/trigger.md#recommended-production-routing).
 
 **1. Resources.** On the receiver service, link these names:
 

@@ -328,6 +328,9 @@ app.get('/__tick/probe', async (ctx) => {
     }
     // Keep the fixed descriptor disabled until deployed dispatch qualification.
     const requestWorkBudgetMs = 4000
+    // Slot claims retry only on later sweeps. Cover the entire funded ACK
+    // window, including time spent committing the claim, before settlement.
+    const slotLeaseUntilMs = clock.unixEpochMs + requestWorkBudgetMs - 500
     let dispatch = dispatchEnabled ? 'not-due' : 'disabled'
     let dispatchError = ''
     let ackLatencyMs = -1
@@ -530,7 +533,8 @@ app.get('/__tick/probe', async (ctx) => {
                     status: promote ? 'acked' : retire ? 'exhausted' : 'pending',
                     attempts: dispatchEnabled ? attemptNumber : 0,
                     nextAttemptAtMs: retire || promote ? previousRetryAtMs : dispatchEnabled ? beforeWrite.unixEpochMs + resolutionMs : scheduledForMs,
-                    inFlightUntilMs: dispatchEnabled && !retire && !promote ? beforeWrite.unixEpochMs + item.ackTimeoutMs + 500 : 0,
+                    inFlightUntilMs: dispatchEnabled && !retire && !promote
+                      ? (slotClaims ? slotLeaseUntilMs : beforeWrite.unixEpochMs + item.ackTimeoutMs + 500) : 0,
                     droppedScheduledForMs,
                   }
                   let claimed = 'not-stored'
@@ -831,7 +835,8 @@ app.get('/__tick/probe', async (ctx) => {
                     status: promote ? 'acked' : retire ? 'exhausted' : 'pending',
                     attempts: dispatchEnabled ? attemptNumber : 0,
                     nextAttemptAtMs: retire || promote ? previousRetryAtMs : dispatchEnabled ? beforeWrite.unixEpochMs + resolutionMs : scheduledForMs,
-                    inFlightUntilMs: dispatchEnabled && !retire && !promote ? beforeWrite.unixEpochMs + item.ackTimeoutMs + 500 : 0,
+                    inFlightUntilMs: dispatchEnabled && !retire && !promote
+                      ? (slotClaims ? slotLeaseUntilMs : beforeWrite.unixEpochMs + item.ackTimeoutMs + 500) : 0,
                     droppedScheduledForMs,
                   }
                   let claimed = 'not-stored'
