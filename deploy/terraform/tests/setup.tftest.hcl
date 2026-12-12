@@ -132,7 +132,18 @@ run "direct_worker_compatibility" {
 }
 
 run "shared_entry_five_second" {
-  command = plan
+  # A multi-backend set includes computed fields. Resolve them in mock state only.
+  command = apply
+  override_resource {
+    target          = fastly_service_compute.receiver
+    override_during = plan
+    values          = { id = "AAAAAAAAAAAAAAAAAAAAAA" }
+  }
+  override_resource {
+    target          = fastly_service_vcl.trigger
+    override_during = plan
+    values          = { id = "BBBBBBBBBBBBBBBBBBBBBB" }
+  }
   variables {
     shared_entry   = true
     timing_profile = "five-second"
