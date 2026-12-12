@@ -1,8 +1,15 @@
 # Terraform setup
 
-This module provisions the standalone trigger and direct-worker topology. For the recommended production flywheel, see [VCL entry routing](trigger.md#recommended-production-routing). It requires an entry with both receiver and worker origins.
+The example enables the [shared-entry flywheel](trigger.md#recommended-production-routing). The module defaults to direct dispatch to preserve existing deployments.
 
-Use `deploy/terraform/` for the standalone setup. Terraform owns
+| Setting | Receiver fetch host and `uptime` backend | VCL service |
+| --- | --- | --- |
+| `shared_entry = true` | `trigger_host` | Probe the direct receiver, handle warm-up locally and pass status to the receiver and worker POSTs to `worker_host` through snippets. |
+| `shared_entry = false` | `worker_host` | Dedicated receiver health check. Worker calls bypass this service. |
+
+Keep all three hostnames distinct. The receiver and worker each need their own TLS origin. The entry must have working TLS and routes before dispatch is enabled.
+
+Use `deploy/terraform/` for either setup. Terraform owns
 service configuration, package uploads and activation in this workflow. The
 manual receiver deployment and `scripts/trigger.mjs` workflow remain alternatives;
 choose one owner for each service to avoid version drift.
@@ -12,7 +19,7 @@ choose one owner for each service to avoid version drift.
 | Compute receiver | Receiver domain, `uptime` static TLS backend, `tick_state` and `tick_secrets` resource links |
 | KV Store | Registry, sweep admission and delivery state; destruction protected |
 | Secret Store | Receiver secrets; destruction protected, values seeded separately |
-| Dedicated VCL trigger | Separate domain, `tick_receiver` TLS backend and authenticated `tick_probe` health check every 15 seconds |
+| VCL trigger | Separate domain, `tick_receiver` TLS backend and authenticated `tick_probe` health check. Shared mode adds `tick_worker` and receive/error snippets |
 
 Both services start as **inactive drafts**. Receiver package upload is optional
 for bootstrap. Domain association does not configure DNS or provision TLS
@@ -119,7 +126,7 @@ self-registration API or put runtime contents under Terraform ownership.
 
 ## 3. Upload, review and activate the receiver
 
-If configuring a real worker origin, reconcile `worker_host` with the literal
+Match the fetch host in the table above to the literal
 worker fetch URL in `src/index.ts` and the backend mapping in `.pulse/config.ts` before
 building. Terraform does not rewrite compiled URLs. The current worker path is
 `/__tick/run`. Keep `dispatchEnabled = false` pending deployed qualification
@@ -161,6 +168,8 @@ set `activate_trigger = true`, keeping `activate_receiver = true` and the
 reviewed package path. Review and apply a new plan. Terraform rejects trigger
 activation with the receiver flag false, but cannot prove a live smoke or TLS
 readiness; those are operator prerequisites.
+
+In shared mode, review the generated VCL, verify both origin bindings on the active versions and follow [flywheel verification](trigger.md#verifying-the-flywheel) before starting a timed trial. Keep the worker registry paused until the entry can pass worker calls.
 
 Keep applied flags and the package path in your local configuration. With
 activation true, later versioned configuration/package changes activate on
@@ -208,7 +217,7 @@ terraform -chdir=deploy/terraform test -no-color
 ```
 
 Mock-provider plans check inactive bootstrap, package/activation ordering,
-hostname loop guards and token validation. CI never applies infrastructure or
+direct and shared backend routing, hostname loop guards and token validation. CI never applies infrastructure or
 uses Fastly credentials. Require both **`verify`** and **`terraform`** in the main
 branch rule; repository rules remain an administrator setting.
 

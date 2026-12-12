@@ -117,3 +117,72 @@ run "digest_without_package" {
   }
   expect_failures = [fastly_service_compute.receiver]
 }
+
+run "direct_worker_compatibility" {
+  command = plan
+  assert {
+    condition = (
+      one(fastly_service_compute.receiver.backend).address == var.worker_host &&
+      one(fastly_service_compute.receiver.backend).override_host == var.worker_host &&
+      length(fastly_service_vcl.trigger.snippet) == 0 &&
+      one(fastly_service_vcl.trigger.backend).address == var.receiver_host
+    )
+    error_message = "Existing direct-worker deployments must retain their topology."
+  }
+}
+
+run "shared_entry_five_second" {
+  command = plan
+  variables {
+    shared_entry   = true
+    timing_profile = "five-second"
+  }
+  assert {
+    condition = (
+      one(fastly_service_compute.receiver.backend).name == "uptime" &&
+      one(fastly_service_compute.receiver.backend).address == var.trigger_host &&
+      one(fastly_service_compute.receiver.backend).ssl_cert_hostname == var.trigger_host &&
+      one(fastly_service_compute.receiver.backend).ssl_sni_hostname == var.trigger_host &&
+      one(fastly_service_compute.receiver.backend).override_host == var.trigger_host &&
+      one(fastly_service_vcl.trigger.healthcheck).host == var.receiver_host &&
+      one(fastly_service_vcl.trigger.healthcheck).check_interval == 5000
+    )
+    error_message = "Worker traffic must reach the VCL service that checks the direct receiver."
+  }
+  assert {
+    condition = (
+      length(fastly_service_vcl.trigger.backend) == 2 &&
+      length([for b in fastly_service_vcl.trigger.backend : b.name if b.name == "tick_receiver" && b.address == var.receiver_host && b.healthcheck == "tick_probe"]) == 1 &&
+      length([for b in fastly_service_vcl.trigger.backend : b.name if b.name == "tick_worker" && b.address == var.worker_host &&
+        b.ssl_check_cert && b.ssl_cert_hostname == var.worker_host && b.ssl_sni_hostname == var.worker_host &&
+        b.override_host == var.worker_host && b.first_byte_timeout == 3000 && b.healthcheck != "tick_probe"
+      ]) == 1
+    )
+    error_message = "Only the receiver gets health checks. The worker must terminate the route at its own TLS origin."
+  }
+  assert {
+    condition = (
+      length(fastly_service_vcl.trigger.snippet) == 2 &&
+      length([for s in fastly_service_vcl.trigger.snippet : s.name if s.type == "recv" &&
+        strcontains(s.content, "req.http.host != \"trigger.example.com\"") &&
+        strcontains(s.content, "req.method == \"POST\" && req.url == \"/__tick/run\"") &&
+        strcontains(s.content, "unset req.http.x-tick-probe-token;") &&
+        strcontains(s.content, "set req.backend = F_tick_worker;") &&
+        strcontains(s.content, "unset req.http.Authorization;") &&
+        strcontains(s.content, "set req.backend = F_tick_receiver;") &&
+        !strcontains(s.content, "/__tick/probe") && endswith(trimspace(s.content), "error 404;")
+      ]) == 1 &&
+      length([for s in fastly_service_vcl.trigger.snippet : s.name if s.type == "error" && strcontains(s.content, "set obj.status = 200;")]) == 1
+    )
+    error_message = "The shared entry must isolate credentials, pass approved routes, warm locally and deny other requests."
+  }
+}
+
+run "shared_entry_cannot_loop_to_worker" {
+  command = plan
+  variables {
+    shared_entry = true
+    trigger_host = "uptime.example.com"
+  }
+  expect_failures = [fastly_service_vcl.trigger]
+}

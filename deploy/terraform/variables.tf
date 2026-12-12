@@ -29,8 +29,15 @@ variable "trigger_host" {
   }
 }
 
+variable "shared_entry" {
+  description = "Route worker dispatch through the VCL service that owns the receiver health check. Compile the receiver with trigger_host as its fetch destination."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "worker_host" {
-  description = "Existing external worker hostname for the compiled uptime backend; reconcile the literal fetch origin before building."
+  description = "Direct origin of the existing worker, distinct from both the entry and the receiver."
   type        = string
 
   validation {

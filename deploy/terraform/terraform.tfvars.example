@@ -3,6 +3,9 @@ receiver_host = "tick.example.com"
 trigger_host  = "trigger.example.com"
 worker_host   = "uptime.example.com"
 
+# Compile the uptime fetch URL and static binding with trigger_host in this mode.
+shared_entry = true
+
 # Set TF_VAR_tick_probe_token from your secret manager/environment.
 # Never put tokens in this file.
 

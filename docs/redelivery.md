@@ -16,9 +16,12 @@ With the default later-sweep policy a pending delivery is eligible for another a
 - This request has confirmed sweep admission and sufficient remaining budget.
 
 CAS reserves the next attempt before sending. The request retains the same
-`runId` and `scheduledForMs`; only `x-tick-attempt` increases. Each reservation
-sets `nextAttemptAtMs = claimTime + resolutionMs` and
-`inFlightUntilMs = claimTime + ackTimeoutMs + 500`. A worker can opt into the [same-heartbeat retry policy](settings.md#same-heartbeat-retry).
+`runId` and `scheduledForMs`; only `x-tick-attempt` increases. Each reservation sets `nextAttemptAtMs = claimTime + resolutionMs`.
+
+- Legacy deliveries set `inFlightUntilMs = claimTime + ackTimeoutMs + 500` and support the opt-in [same-heartbeat retry policy](settings.md#same-heartbeat-retry).
+- Slot claims set `inFlightUntilMs = probeStartMs + 4000 - 500`. The conditional write can take more than 500 ms while leaving enough time for the entire ACK. The lease covers that window and expires before the earliest later-sweep retry. With a 1,000 ms ACK timeout the send check must still occur strictly before 2,500 ms elapsed. Slot expiry and retry checks still apply.
+
+
 A confirmed write is required: conflict, failed and unknown claims never send,
 even when an unknown write actually committed.
 

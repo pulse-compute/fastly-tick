@@ -1,4 +1,5 @@
 locals {
+  dispatch_host     = var.shared_entry ? var.trigger_host : var.worker_host
   five_second       = var.timing_profile == "five-second"
   interval_ms       = local.five_second ? 5000 : 15000
   probe_timeout_ms  = local.five_second ? 4500 : 5000
@@ -45,13 +46,13 @@ resource "fastly_service_compute" "receiver" {
 
   backend {
     name                  = "uptime"
-    address               = var.worker_host
+    address               = local.dispatch_host
     port                  = 443
     use_ssl               = true
     ssl_check_cert        = true
-    ssl_cert_hostname     = var.worker_host
-    ssl_sni_hostname      = var.worker_host
-    override_host         = var.worker_host
+    ssl_cert_hostname     = local.dispatch_host
+    ssl_sni_hostname      = local.dispatch_host
+    override_host         = local.dispatch_host
     connect_timeout       = 500
     first_byte_timeout    = local.worker_timeout_ms
     between_bytes_timeout = local.worker_timeout_ms
@@ -121,6 +122,69 @@ resource "fastly_service_vcl" "trigger" {
     connect_timeout       = 1000
     first_byte_timeout    = local.probe_timeout_ms
     between_bytes_timeout = local.probe_timeout_ms
+  }
+
+  # Only the receiver origin owns the clock. The worker origin is a terminal hop.
+  dynamic "backend" {
+    for_each = var.shared_entry ? [var.worker_host] : []
+    content {
+      name                  = "tick_worker"
+      address               = backend.value
+      port                  = 443
+      use_ssl               = true
+      ssl_check_cert        = true
+      ssl_cert_hostname     = backend.value
+      ssl_sni_hostname      = backend.value
+      override_host         = backend.value
+      connect_timeout       = 500
+      first_byte_timeout    = local.worker_timeout_ms
+      between_bytes_timeout = local.worker_timeout_ms
+    }
+  }
+
+  dynamic "snippet" {
+    for_each = var.shared_entry ? [var.trigger_host] : []
+    content {
+      name     = "tick_entry"
+      type     = "recv"
+      priority = 1
+      content  = <<-VCL
+        if (req.http.host != "${snippet.value}") { error 404; }
+        if (req.method == "GET" && req.url == "/__tick/warm") {
+          error 618 "tick_warm";
+        }
+        if (req.method == "GET" && req.url == "/__tick/status") {
+          unset req.http.Authorization;
+          set req.backend = F_tick_receiver;
+          return(pass);
+        }
+        if (req.method == "POST" && req.url == "/__tick/run") {
+          unset req.http.x-tick-probe-token;
+          set req.backend = F_tick_worker;
+          return(pass);
+        }
+        error 404;
+      VCL
+    }
+  }
+
+  dynamic "snippet" {
+    for_each = var.shared_entry ? [true] : []
+    content {
+      name     = "tick_warm"
+      type     = "error"
+      priority = 1
+      content  = <<-VCL
+        if (obj.status == 618 && obj.response == "tick_warm") {
+          set obj.status = 200;
+          set obj.response = "OK";
+          set obj.http.Cache-Control = "no-store";
+          set obj.http.Content-Type = "text/plain";
+          synthetic "warm";
+          return(deliver);
+        }
+      VCL
+    }
   }
 
   depends_on = [fastly_service_compute.receiver]
