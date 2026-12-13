@@ -320,6 +320,7 @@ the UTC epoch millisecond bounds to the actual measured window.
   "endMs": 1796961060000,
   "everyMs": 30000,
   "intervalMs": 60000,
+  "latestSlotOnly": true,
   "receiptPrefix": "fastly-tick-fixture/",
   "workers": ["a", "b", "c", "d", "e", "f", "g", "h"]
 }
@@ -328,6 +329,10 @@ the UTC epoch millisecond bounds to the actual measured window.
 For example, this cron entry runs on each UTC minute boundary on a runner with Node
 in its PATH and `FASTLY_API_TOKEN` supplied by its protected environment. Match the
 timer cadence to the configuration. Retain the same absolute evidence path on restart.
+Before a longer soak, test the timer and an independent status reader against a short
+fixed window. Stop or skip the sampler for one interval, verify the reader flags it,
+and verify the gap remains after sampling resumes. The runner and evidence path must
+remain available after the launch session exits.
 
 ```cron
 * * * * * cd /opt/fastly-tick && node scripts/soak-observer.mjs sample /etc/tick/window.json /var/lib/tick/observations
@@ -353,7 +358,39 @@ evidence volume, its I/O error requires investigation.
 Two consecutive successful sweep reads with the same overdue due time establish
 `stalled`. A missed interval or failed sweep read breaks that comparison. The latest
 successful sweep and receipt evidence carry their observation times even when current
-coverage is unknown. The receipt sample contains the newest completed measured slot
-per worker. It first checks the newest eligible keys with strong GETs and falls back
-to a complete paginated listing on a miss. A failed page invalidates the receipt
-sample. Use the slot census for complete delivery percentages.
+coverage is unknown. The report gives separate counts of completed intervals,
+heartbeats, successful sweep reads and successful receipt reads. The longest observed
+unchanged overdue time extends only across adjacent successful sweep reads. It is
+unknown before any comparable pair and excludes time across observer gaps.
+
+With `latestSlotOnly` enabled, each sample checks the latest completed slot with at
+most one strong GET per worker. A missing key in that spot check is provisional. Run
+the complete durable slot census at checkpoints to count misses. Existing configs
+without that flag still fall back to a paginated listing for the latest historical
+receipt per worker. The slot census also reports observed productive sweeps and the
+longest gap between observed sweeps when receiver logs are supplied. Trace or log
+spacing only measures the spacing of records that were captured.
+
+### Soak compute measurements
+
+Keep a QA config with the measured `startMs`, `endMs`, and a `services` object
+containing the `entry`, `receiver`, and `worker` service IDs. Use minute-aligned UTC
+epoch milliseconds. Collect the full completed window and the latest four hours
+with read-only Fastly Platform Metrics calls.
+
+```sh
+node scripts/soak-metrics.mjs /etc/tick/metrics.json --as-of CHECKPOINT_EPOCH_MS
+```
+
+Omit `--as-of` for a completed run's final report. Supply `FASTLY_API_TOKEN` through
+the runner environment. The report gives entry request counts and three independent
+Compute measurements for each service. Active CPU measures execution time. Sandbox
+time includes waits during processing. Billed sandbox time reflects Fastly's
+duration rounding. For each timing metric, only minute buckets with both timing and
+request counters enter the weighted mean. Compare each coverage count with the
+expected minutes and rerun the same cutoff when recent buckets are lagged. A service
+read or pagination failure is reported separately from healthy services.
+
+The service-wide average covers dispatching and non-dispatching receiver requests.
+Use receiver decision logs to distinguish productive sweeps, and compare otherwise
+matched builds to estimate the overhead of QA tracing.

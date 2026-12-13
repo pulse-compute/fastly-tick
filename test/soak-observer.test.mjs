@@ -27,6 +27,9 @@ test('two consecutive samples of a frozen overdue sweep report a stall while rec
   await sample(config, dir, { ...api, async receipts() { throw Error('do not expose token') } }, () => 81000)
   const s = status(config, dir, 81000)
   assert.equal(s.sweepState, 'stalled')
+  assert.equal(s.comparisons, 1)
+  assert.equal(s.longestObservedOverdueMs, 10000)
+  assert.deepEqual(s.completedIntervals, { expected: 2, heartbeats: 1, sweepReads: 1, receiptReads: 1 })
   assert.equal(s.observer, 'observed')
   assert.equal(s.receiptState, 'unknown')
   assert.equal(s.latestReceipts.asOfMs, 71000)
@@ -134,4 +137,29 @@ test('a broken receipt listing cannot publish partial results as a complete read
     return Response.json({ data: ['fastly-tick-fixture/a:slot:65000'], meta: { next_cursor: 'repeats' } })
   })
   await assert.rejects(client.receipts(74000, AbortSignal.timeout(1000)), /Invalid listing cursor/)
+})
+
+test('latest-slot mode reports a missing key without a full-store scan', async () => {
+  const calls = []
+  const client = management(configuration({ ...config, latestSlotOnly: true }), 'synthetic', async url => {
+    calls.push(url)
+    assert.ok(url.includes('%3Aslot%3A65000?consistency=strong'))
+    return url.includes('%2Fa%3A') ? new Response() : new Response(null, { status: 404 })
+  })
+  assert.deepEqual(await client.receipts(62000, AbortSignal.timeout(1000)), { latest: { a: null, b: null }, slotMs: null, missing: [] })
+  assert.equal(calls.length, 0)
+  assert.deepEqual(await client.receipts(74000, AbortSignal.timeout(1000)), {
+    latest: { a: 65000, b: null }, slotMs: 65000, missing: ['b'],
+  })
+  assert.equal(calls.length, 2)
+})
+
+test('overdue duration only spans adjacent successful samples, with no extrapolation through a gap', async t => {
+  const dir = directory(t)
+  for (const at of [60000, 70000, 90000, 100000]) await sample(config, dir, api, () => at)
+  const result = status(config, dir, config.endMs)
+  assert.deepEqual(result.completedIntervals, { expected: 5, heartbeats: 4, sweepReads: 4, receiptReads: 4 })
+  assert.equal(result.comparisons, 2)
+  assert.equal(result.longestObservedOverdueMs, 10000)
+  assert.deepEqual(result.gaps, [{ fromMs: 80000, toMs: 90000, intervals: 1 }])
 })
