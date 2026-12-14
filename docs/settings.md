@@ -54,6 +54,24 @@ With `slotClaims: true`, `maxAttempts: 1` disables redelivery. Values 2 and 3 pe
 
 The receiver waits for lease expiry and the next-attempt time, checks for an absent slot ACK, and reserves the retry with the observed claim generation. It checks the ACK again after reservation. An ACK arriving during reservation or an unavailable second read suppresses the send and consumes the reserved attempt. The full ACK window must fit before the slot ends, both at reservation and at send time. A worker may still receive both attempts if its ACK arrives after the final check. Worker-side deduplication protects the effect in that race.
 
+### Experimental spare positions
+
+Set `"spareRetries": true` in the build JSON together with `"timingProfile": "five-second"`, `"dispatchEnabled": true` and `"slotClaims": true`. The switch defaults off. It applies only to eight enabled workers with 30-second slots. Other registries retain normal rotation.
+
+Four admitted sweeps can give all eight workers a first turn. In the final ten seconds, the receiver checks for an exact current-slot ACK for each scheduled worker. Only a confirmed ACK frees that position. Its substitute is four registry positions away, so the last two nominal sweeps can revisit the third and fourth pairs. An unsettled primary stays ahead of any substitute. A missing claim still needs a successful first reservation. A pending claim must pass the usual retry checks. Neither the cursor nor the two-send limit changes.
+
+With `traceDecisions` enabled, `FASTLYTICKSPARE` gives the resulting registry indices (`-1` skips a settled substitute). Each `FASTLYTICKRETRY` indicates eligibility before the write fence and records position, reservation and send separately. A send means the receiver invoked the fetch. The fixture's `worker_callback` reports the accepted attempt and whether it stored or recognized the receipt. Missing logs leave the outcome unknown. `FASTLYTICKWRITEFENCE` records the first failed write check separately from the existing decision line.
+
+Run `node --test test/isolation.test.mjs` after building receiver and worker. The local Native test rotates one real fixture worker through every position with seven simulated healthy peers. Each case drops its first request before persistence.
+
+| Admitted sweeps in 30 seconds | Spacing | Control recovered | Spare positions recovered |
+| --- | --- | --- | --- |
+| 6 | 5 s | 4/8 | 8/8 |
+| 5 | 6 s | 2/8 | 4/8 |
+| 4 | 7.5 s | 0/8 | 0/8 |
+
+With six sweeps and a withheld ACK after persistence, all eight cases recovered the ACK with one durable receipt each. In the healthy case both builds performed eight sends and 28 KV lookups. A failed or delayed lookup can consume preparation time and unsettled workers can require additional reads. These deterministic tests do not measure hosted latency, CPU cost or the cause of prior misses. No capacity is reserved for retries and expired slots are never replayed.
+
 ## Legacy same-heartbeat retry
 
 With the legacy layout, set `sameHeartbeatRetry: true` on an individual worker to permit a second attempt during one admitted sweep. Omission or false uses later-sweep redelivery. The receiver considers this option on attempt one, when the worker is the only enabled candidate and its attempt limit permits a second send. It retains the original ACK deadline. When time permits it can wait for absent headers through the first attempt's lease deadline. An early rejection or transport error can leave the retry for a later sweep.

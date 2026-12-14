@@ -40,6 +40,19 @@ async function retryAckStatus(ctx: PulseContext, key: string, reservedAtMs: numb
   return ack.status
 }
 
+// Only a matching current-slot ACK can free a position. This lookup never
+// authorizes a send. The replacement still goes through ordinary slot admission.
+async function settledSlot(ctx: PulseContext, runId: string, slotMs: number,
+                           startedMs: number, cutoffMs: number): Promise<boolean> {
+  const now = await ctx.time.now()
+  if (now.status !== 'ok' || now.unixEpochMs < startedMs || now.unixEpochMs >= cutoffMs) return false
+  const records = ctx.kv<Ack>('tick')
+  const ack = await records.getVersioned('fastly-tick-v2/ack/' + runId)
+  if (ack.status !== 'found') return false
+  ctx.encodeJson(ack.value, 'tick.Ack')
+  return ack.value.version === 1 && ack.value.runId === runId && ack.value.scheduledForMs === slotMs
+}
+
 // Stop at response headers. A rejected fetch leaves the reservation intact.
 async function sendAttempt(ctx: PulseContext, token: string, runId: string, attempt: number,
                            body: string, waitMs: number): Promise<string> {
@@ -104,6 +117,7 @@ app.get('/__tick/probe', async (ctx) => {
   const resolutionMs = /* @build resolutionMs */ 15000
   const dispatchEnabled = /* @build dispatchEnabled */ false
   const slotClaims = /* @build slotClaims */ false
+  const spareRetries = /* @build spareRetries */ false
   const kvBudgetMs = 1500
   // Caller-supplied kind and location headers carry no admission authority.
   if (clock.status === 'ok') {
@@ -360,9 +374,12 @@ app.get('/__tick/probe', async (ctx) => {
         const registry = registryRead.value
         let valid = registry.schema === 'fastly-tick.registry.v1' &&
           registry.workers.length <= 8 && encoded.length <= 8192
+        // The experiment assumes four adjacent pairs and six sweeps per slot.
+        let spareSweep = spareRetries && registry.workers.length === 8 && clock.unixEpochMs % 30000 >= 20000
         // Validate the entire bounded document before touching any delivery record.
         for (let i = 0; i < 8 && i < registry.workers.length; i++) {
           const item = registry.workers[i]
+          if (!item.enabled || item.everyMs !== 30000) spareSweep = false
           if (item.id.length < 1 || item.id.length > 32 ||
               item.everyMs < resolutionMs || item.everyMs > 86400000 || item.everyMs % resolutionMs !== 0 ||
               item.backend !== 'uptime' || item.path !== '/__tick/run' || item.method !== 'POST' ||
@@ -379,8 +396,7 @@ app.get('/__tick/probe', async (ctx) => {
         }
         registryStatus = valid ? 'ready' : 'invalid'
         if (valid) {
-          // Two candidate positions, with a rotating start. Not-due or failed
-          // candidates leave capacity unused; later workers still get their turn.
+          // Keep the rotating start independent of any spare-position substitutions.
           let first = -1
           let second = -1
           for (let offset = 0; offset < 8 && offset < registry.workers.length; offset++) {
@@ -400,6 +416,35 @@ app.get('/__tick/probe', async (ctx) => {
             second = swap
           }
           ctx.state.set('tickPhase', 'delivery')
+          // Revisit the opposite pair ten seconds after its nominal first turn.
+          // Keep an unsettled primary ahead of any substitute. Never advance
+          // the durable cursor here or add a third candidate.
+          if (spareSweep && first >= 0 && second >= 0) {
+            const slotMs = clock.unixEpochMs - clock.unixEpochMs % 30000
+            const cutoff = clock.unixEpochMs + kvBudgetMs
+            const firstDone = await settledSlot(ctx, registry.workers[first].id + ':slot:' + slotMs,
+              slotMs + 0, clock.unixEpochMs + 0, cutoff + 0)
+            const secondDone = await settledSlot(ctx, registry.workers[second].id + ':slot:' + slotMs,
+              slotMs + 0, clock.unixEpochMs + 0, cutoff + 0)
+            if (firstDone && secondDone) {
+              // In a healthy rotation four ACK reads replace two claim/ACK
+              // pairs. Skip already settled substitutes without reading claims.
+              first = (first + 4) % 8
+              second = (second + 4) % 8
+              const skipFirst = await settledSlot(ctx, registry.workers[first].id + ':slot:' + slotMs,
+                slotMs + 0, clock.unixEpochMs + 0, cutoff + 0)
+              const skipSecond = await settledSlot(ctx, registry.workers[second].id + ':slot:' + slotMs,
+                slotMs + 0, clock.unixEpochMs + 0, cutoff + 0)
+              if (skipFirst) first = -1
+              if (skipSecond) second = -1
+            } else if (firstDone) {
+              const replacement = (first + 4) % 8
+              first = second
+              second = replacement
+            } else if (secondDone) second = (second + 4) % 8
+            if (traceDecisions) ctx.log.info('{"FASTLYTICKSPARE":' + clock.unixEpochMs +
+              ',"P1":' + first + ',"P2":' + second + '}')
+          }
           const deliveries = ctx.kv<Delivery>('tick')
           const ackRecords = ctx.kv<Ack>('tick')
           // Native admits only selected read effects in loops. Keep two explicit
@@ -418,6 +463,10 @@ app.get('/__tick/probe', async (ctx) => {
             let observedLeaseMs = -1
             let ackCheck = 'not-checked'
             let reservation = 'skipped'
+            let writeFence = 'none'
+            let retryEligible = 0
+            let retryReserved = 0
+            let retrySent = 0
             let elapsedMs = -1
             const beforeRead = await ctx.time.now()
             if (traceDecisions && beforeRead.status === 'ok') elapsedMs = beforeRead.unixEpochMs - clock.unixEpochMs
@@ -510,6 +559,7 @@ app.get('/__tick/probe', async (ctx) => {
                       previousRetryAtMs = old.nextAttemptAtMs
                     } else if (old.nextAttemptAtMs <= beforeRead.unixEpochMs) {
                       retry = true
+                      retryEligible = 1
                       attemptNumber = old.attempts + 1
                     }
                   }
@@ -518,9 +568,10 @@ app.get('/__tick/probe', async (ctx) => {
               if (eligible || ready || retry || retire || promote) {
                 const beforeWrite = await ctx.time.now()
                 if (traceDecisions) elapsedMs = beforeWrite.status === 'ok' ? beforeWrite.unixEpochMs - clock.unixEpochMs : -1
-                if (beforeWrite.status !== 'ok' || beforeWrite.unixEpochMs < beforeRead.unixEpochMs ||
-                    (slotClaims && beforeWrite.unixEpochMs + (retry ? item.ackTimeoutMs : 0) >= scheduledForMs + item.everyMs) ||
-                    beforeWrite.unixEpochMs - clock.unixEpochMs >= kvBudgetMs) {
+                if (beforeWrite.status !== 'ok' || beforeWrite.unixEpochMs < beforeRead.unixEpochMs) writeFence = 'CLOCK'
+                else if (slotClaims && beforeWrite.unixEpochMs + (retry ? item.ackTimeoutMs : 0) >= scheduledForMs + item.everyMs) writeFence = 'SLOT'
+                else if (beforeWrite.unixEpochMs - clock.unixEpochMs >= kvBudgetMs) writeFence = 'PREPARATION'
+                if (beforeWrite.status !== 'ok' || writeFence !== 'none') {
                   registryStatus = 'budget-exhausted'
                   reservation = 'write-fence'
                 } else if (scheduledForMs + item.everyMs > 253402300799999 ||
@@ -547,6 +598,7 @@ app.get('/__tick/probe', async (ctx) => {
                     claimed = result.status
                   }
                   reservation = claimed
+                  if (retry && claimed === 'stored') retryReserved = 1
                   if (claimed !== 'stored' && claimed !== 'prepared') {
                     ctx.log.info('fastly_tick.selection atMs=' + clock.unixEpochMs + ' workerIndex=' + first +
                       ' enabled=true deliveryRead=' + deliveryRead.status + ' observedSlotMs=' + observedSlotMs +
@@ -590,6 +642,7 @@ app.get('/__tick/probe', async (ctx) => {
                             headerWaitMs = candidateDelivery.inFlightUntilMs - beforeSend.unixEpochMs
                           }
                           const body = '{"worker":"' + item.id + '","scheduledForMs":' + scheduledForMs + '}'
+                          if (retry) retrySent = 1
                           const reply = await sendAttempt(ctx, workerToken + '', runId, attemptNumber + 0, body, headerWaitMs + 0)
                           if (reply === 'timeout' || reply === 'transport') {
                             dispatch = 'unacknowledged'
@@ -693,6 +746,11 @@ app.get('/__tick/probe', async (ctx) => {
               }
             }
             if (traceDecisions) {
+              // Short worker IDs can redact lowercase decision text in Native logs.
+              if (retryEligible === 1) ctx.log.info('{"FASTLYTICKRETRY":' + clock.unixEpochMs +
+                ',"INDEX":' + first + ',"POSITION":1,"RESERVED":' + retryReserved + ',"SENT":' + retrySent + '}')
+              if (writeFence !== 'none') ctx.log.info('{"FASTLYTICKWRITEFENCE":' + clock.unixEpochMs +
+                ',"INDEX":' + first + ',"POSITION":1,"REASON":"' + writeFence + '"}')
               ctx.log.info('fastly_tick.decision atMs=' + clock.unixEpochMs + ' workerIndex=' + first +
                 ' position=1 targetSlotMs=' + (clock.unixEpochMs - clock.unixEpochMs % item.everyMs) +
                 ' deliveryRead=' + readStatus + ' observedSlotMs=' + observedSlotMs +
@@ -715,6 +773,10 @@ app.get('/__tick/probe', async (ctx) => {
             let observedLeaseMs = -1
             let ackCheck = 'not-checked'
             let reservation = 'skipped'
+            let writeFence = 'none'
+            let retryEligible = 0
+            let retryReserved = 0
+            let retrySent = 0
             let elapsedMs = -1
             const beforeRead = await ctx.time.now()
             if (traceDecisions && beforeRead.status === 'ok') elapsedMs = beforeRead.unixEpochMs - clock.unixEpochMs
@@ -811,6 +873,7 @@ app.get('/__tick/probe', async (ctx) => {
                                old.attempts === 1 && old.inFlightUntilMs === expectedLease &&
                                old.nextAttemptAtMs === retryAtMs && old.droppedScheduledForMs === retryDroppedSlot) {
                       retry = true
+                      retryEligible = 1
                       attemptNumber = old.attempts + 1
                     }
                   }
@@ -819,10 +882,11 @@ app.get('/__tick/probe', async (ctx) => {
               if (retryFence >= 0 ? retry : eligible || ready || retry || retire || promote) {
                 const beforeWrite = await ctx.time.now()
                 if (traceDecisions) elapsedMs = beforeWrite.status === 'ok' ? beforeWrite.unixEpochMs - clock.unixEpochMs : -1
-                if (beforeWrite.status !== 'ok' || beforeWrite.unixEpochMs < beforeRead.unixEpochMs ||
-                    (slotClaims && beforeWrite.unixEpochMs + (retry ? item.ackTimeoutMs : 0) >= scheduledForMs + item.everyMs) ||
-                    beforeWrite.unixEpochMs - clock.unixEpochMs >= preparationCutoffMs ||
-                    (recovering && beforeWrite.unixEpochMs + item.ackTimeoutMs >= slotEnd)) {
+                if (beforeWrite.status !== 'ok' || beforeWrite.unixEpochMs < beforeRead.unixEpochMs) writeFence = 'CLOCK'
+                else if (slotClaims && beforeWrite.unixEpochMs + (retry ? item.ackTimeoutMs : 0) >= scheduledForMs + item.everyMs) writeFence = 'SLOT'
+                else if (beforeWrite.unixEpochMs - clock.unixEpochMs >= preparationCutoffMs) writeFence = 'PREPARATION'
+                else if (recovering && beforeWrite.unixEpochMs + item.ackTimeoutMs >= slotEnd) writeFence = 'RECOVERY'
+                if (beforeWrite.status !== 'ok' || writeFence !== 'none') {
                   registryStatus = 'budget-exhausted'
                   reservation = 'write-fence'
                 } else if (scheduledForMs + item.everyMs > 253402300799999 ||
@@ -849,6 +913,7 @@ app.get('/__tick/probe', async (ctx) => {
                     claimed = result.status
                   }
                   reservation = claimed
+                  if (retry && claimed === 'stored') retryReserved = 1
                   if (claimed !== 'stored' && claimed !== 'prepared') {
                     ctx.log.info('fastly_tick.selection atMs=' + clock.unixEpochMs + ' workerIndex=' + second +
                       ' enabled=true deliveryRead=' + deliveryRead.status + ' observedSlotMs=' + observedSlotMs +
@@ -885,6 +950,7 @@ app.get('/__tick/probe', async (ctx) => {
                         else {
                           // Only the compiled destination and reserved headers have authority.
                           const body = '{"worker":"' + item.id + '","scheduledForMs":' + scheduledForMs + '}'
+                          if (retry) retrySent = 1
                           const reply = await sendAttempt(ctx, workerToken + '', runId, attemptNumber + 0, body, item.ackTimeoutMs + 0)
                           if (reply === 'timeout' || reply === 'transport') {
                             dispatch = 'unacknowledged'
@@ -974,6 +1040,11 @@ app.get('/__tick/probe', async (ctx) => {
               }
             }
             if (traceDecisions) {
+              // Short worker IDs can redact lowercase decision text in Native logs.
+              if (retryEligible === 1) ctx.log.info('{"FASTLYTICKRETRY":' + clock.unixEpochMs +
+                ',"INDEX":' + second + ',"POSITION":2,"RESERVED":' + retryReserved + ',"SENT":' + retrySent + '}')
+              if (writeFence !== 'none') ctx.log.info('{"FASTLYTICKWRITEFENCE":' + clock.unixEpochMs +
+                ',"INDEX":' + second + ',"POSITION":2,"REASON":"' + writeFence + '"}')
               ctx.log.info('fastly_tick.decision atMs=' + clock.unixEpochMs + ' workerIndex=' + second +
                 ' position=2 targetSlotMs=' + (clock.unixEpochMs - clock.unixEpochMs % item.everyMs) +
                 ' deliveryRead=' + readStatus + ' observedSlotMs=' + observedSlotMs +
