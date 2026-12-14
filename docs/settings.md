@@ -29,6 +29,77 @@ Use a fresh output directory. The command compiles an isolated copy of the recei
 
 The default profile is `standard`. Both profiles default dispatch off. The authenticated status route reports the executing build's `timingProfile`, `dispatch` switch and time budgets. A registry entry can pause its worker independently. Terraform activation selects which service version serves.
 
+## Built-in instrumentation
+
+The receiver can record its own decisions for a fixed QA window. Select
+`instrumentation` at build time. No runtime switch, polling loop or separate
+sampler is required to reconstruct completed slots.
+
+| Build setting | Evidence in the receiver state store | Extra KV writes |
+| --- | --- | --- |
+| `off` (default) | None | Zero |
+| `anomalies` | `qa/anomaly/<atMs>` for exceptional sweeps | At most one per exceptional sweep |
+| `full` | Same anomaly keys and `qa/trace/<atMs>` for other sweeps | At most one per admitted sweep |
+
+The raw receiver contains comment hooks. Only the profile builder inserts
+diagnostic code and the optional schema into its temporary project. The
+independent `traceDecisions` switch still enables detailed stdout. Leave it
+false for a clean receiver. Existing operational logs remain available.
+`npm run verify:native` checks the default off Wasm byte for byte against the
+raw `npm run build` output and checks for leftover recorder markers.
+
+For an isolated trial, give each arm its own state and receipt stores. Use
+the same settings on both arms except for the change being evaluated.
+Durable recording requires dispatch and slot claims. The retry experiment
+has its [own requirements](#experimental-spare-positions).
+
+```json
+{
+  "timingProfile": "five-second",
+  "dispatchEnabled": true,
+  "slotClaims": true,
+  "spareRetries": true,
+  "instrumentation": "anomalies"
+}
+```
+
+```sh
+npm run build:profile -- deploy/build.local.json /tmp/tick-receiver
+npm run build:worker -- /tmp/tick-receiver/dist/receiver-settings.json /tmp/tick-fixture
+```
+
+Both output directories must be new. The second command builds the optional
+QA fixture with `firstAttempt` on the existing atomic receipt insert. A replay
+cannot replace the first writer. The standard `npm run build:worker` remains
+available without that field. The published worker helper is unchanged.
+
+### What the recorder can prove
+
+One row contains the probe start, kind, admitted cursor, registry state,
+elapsed time, work ceiling, original pair, spare decisions and two independent
+worker positions. Each position includes worker and UTC slot, claim result,
+attempt number, retry eligibility, send status, ACK check, outcome, settlement,
+lease and next-attempt times. The check timestamp uses the send check when
+available, otherwise the last measured preparation check. A fence distinguishes
+a blocked write from a reserved attempt that could not send. A position without
+a worker ID was unused. Neither the other position's result nor an earlier
+sweep supplies its outcome.
+
+The receiver marks a sweep exceptional for a registry problem, failed read,
+inconclusive ACK check, failed reservation, timing fence, retry, or unconfirmed
+dispatch or settlement. It finishes both positions before attempting the
+insert. A failed insert emits `FASTLYTICKEVIDENCE=UNCONFIRMED` and is never
+retried. An unavailable clock or less than or equal to 500 ms left in the
+work budget emits `SKIPPED`. A slow KV operation already in flight can still
+delay the response. Budget and CPU measurements should identify the profile.
+
+Full mode records admitted sweeps that reach the recording point. Probes
+that lose admission, an early schema error, an interrupted request, a failed
+write or a silent clock can leave gaps. No row can prove why the next sweep
+was absent. For independent liveness measurements keep the
+[external sampler](operations.md#independent-soak-observer). See
+[checkpoint reconciliation](operations.md#reconcile-a-qa-window) for readback.
+
 ## Slot-scoped claims for isolation builds
 
 Set `"slotClaims": true` in the receiver build JSON to select the slot layout. The default is false. The sweep and registry keep their existing keys. For a worker named `uptime` at UTC slot `90000`, the receiver uses:

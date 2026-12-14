@@ -300,6 +300,44 @@ Two 45-minute runs on PR #35 used the same dispatch-enabled five-second receiver
 
 At 30 seconds the first complete slot had two receipts. The remaining 88 slots had 700/704 (99.43%). Sampled median claim spacing was 7.04 seconds at 20 seconds and 7.14 seconds at 30 seconds (16 and 9 consecutive intervals respectively). Choose the 30-second starter when coverage across all eight workers matters. Qualify the period again if worker response times, cohort size or receiver profile change.
 
+## Reconcile a QA window
+
+Use the [instrumented build](settings.md#built-in-instrumentation) for a single
+isolated worker cohort with a common UTC cadence. Supply the existing observer
+window JSON shown below with a matching `instrumentation` value of `anomalies`,
+`full` or `off`. The reconciliation command ignores the sampling interval. Use
+the protected runner's `FASTLY_API_TOKEN` with read access to both stores.
+
+```sh
+node scripts/reconcile.mjs /etc/tick/window.json 1797187560000
+```
+
+The optional cutoff is UTC epoch **milliseconds**. It defaults to the current
+time and cannot exceed it. The report caps at the configured end, excludes a
+partial first or last slot and rereads the complete window on every invocation.
+It requires no previous ledger. Only Fastly management GETs are issued.
+
+- The two key listings follow every page and deduplicate keys. Counts use the
+  exact worker and slot for receipts, claims, receiver ACKs and optional worker
+  attempt-two audit keys. Per-worker gaps count consecutive missing receipts.
+- Strong reads fetch anomaly records and full records from slots with a miss.
+  The report joins decisions by exact invocation ID. An empty decision list
+  identifies a miss without an observed decision. A matched decision can
+  narrow the cause without proving the cause of a missing receipt.
+- The retry counts separate eligibility, confirmed reservation, send and
+  timely ACK. For observed retries with a receipt, the fixture's first writer
+  distinguishes delivery first stored on retry from delivery already stored
+  on attempt one. An older receipt without provenance stays unknown. Audit
+  keys are optional independent evidence. The fixture does not write them.
+- Full-mode spacing measures time between listed evidence keys. Anomaly mode
+  deliberately omits healthy sweeps. Neither absence nor a long interval
+  establishes a stall. Reports count observed keys, so repeat a readback
+  after listing lag before interpreting gaps.
+- Exit 1 indicates an unavailable census, including a failed listing. Exit 2
+  returns a report with incomplete individual evidence reads. Missing writes
+  may be undetectable even on exit 0. Keep the original stores for subsequent
+  reconciliation and compare reports at the same fixed cutoff.
+
 ## Independent soak observer
 
 Run the sampler on a protected operational runner with a persistent evidence directory.

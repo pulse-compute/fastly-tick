@@ -47,6 +47,8 @@ if (mode === 'check') {
     for (const path of ['package.json', 'npm-shrinkwrap.json', 'README.md', '.pulse/config.ts', 'src/index.ts', 'src/schemas.ts',
       'worker/index.ts', 'dist/worker/index.js', 'docs/worker.md',
       'tsconfig.json', 'fastly.toml', 'scripts/report.mjs', 'test/pulse.harness.ts',
+      'scripts/instrumentation.mjs', 'scripts/receiver-trace.mjs', 'scripts/reconcile.mjs', 'scripts/soak-observer.mjs',
+      'test/instrumentation.test.mjs',
       'fixtures/worker/package.json', 'fixtures/worker/.pulse/config.ts', 'fixtures/worker/src/index.ts',
       'deploy/trigger.example.json', 'deploy/registry.example.json', 'deploy/registry.five-second.example.json', 'docs/terraform.md',
       'deploy/terraform/versions.tf', 'deploy/terraform/variables.tf', 'deploy/terraform/main.tf',
