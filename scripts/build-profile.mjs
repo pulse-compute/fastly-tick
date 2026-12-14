@@ -10,17 +10,20 @@ import { timingSettings } from './settings.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const require = createRequire(import.meta.url)
-const defaults = { ...timingSettings(), dispatchEnabled: false, traceDecisions: false, slotClaims: false }
+const defaults = { ...timingSettings(), dispatchEnabled: false, traceDecisions: false, slotClaims: false, spareRetries: false }
 
 // Pulse lowers route-local literals. Specialize only marked build settings in a fresh tree.
 export function buildReceiver(output, config) {
   assert.ok(config && typeof config === 'object' && !Array.isArray(config), 'Expected a build configuration object')
-  assert.ok(Object.keys(config).every(key => ['timingProfile', 'dispatchEnabled', 'traceDecisions', 'slotClaims'].includes(key)), 'Unknown build setting')
-  const { dispatchEnabled = false, traceDecisions = false, slotClaims = false } = config
+  assert.ok(Object.keys(config).every(key => ['timingProfile', 'dispatchEnabled', 'traceDecisions', 'slotClaims', 'spareRetries'].includes(key)), 'Unknown build setting')
+  const { dispatchEnabled = false, traceDecisions = false, slotClaims = false, spareRetries = false } = config
   assert.equal(typeof dispatchEnabled, 'boolean', 'dispatchEnabled must be a boolean')
   assert.equal(typeof traceDecisions, 'boolean', 'traceDecisions must be a boolean')
   assert.equal(typeof slotClaims, 'boolean', 'slotClaims must be a boolean')
-  const settings = { ...timingSettings(config.timingProfile), dispatchEnabled, traceDecisions, slotClaims }
+  assert.equal(typeof spareRetries, 'boolean', 'spareRetries must be a boolean')
+  assert.ok(!spareRetries || (slotClaims && dispatchEnabled && config.timingProfile === 'five-second'),
+    'spareRetries requires dispatchEnabled, slotClaims and the five-second profile')
+  const settings = { ...timingSettings(config.timingProfile), dispatchEnabled, traceDecisions, slotClaims, spareRetries }
   // Reserve the requested directory before compiling. Other builders cannot replace it.
   mkdirSync(output)
   const project = mkdtempSync(join(tmpdir(), 'fastly-tick-build-'))

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test, { after } from 'node:test'
 import { authority, decodeConditionalKvValue, execute, key as sweepKey, store, token } from './admission-fixture.mjs'
+import { buildReceiver } from '../scripts/build-profile.mjs'
 import { enabledReceiver, worker, workerToken, workerUrl } from './dispatch-fixture.mjs'
 import { ackRecord, delivery, deliveryKey, entry, perItemWriteLimit, registry, registryState, seed } from './registry-fixture.mjs'
 
@@ -27,11 +28,15 @@ function fixture(ids = ['uptime'], options = {}) {
   const state = registryState(registry(ids.map(id => entry(id, { everyMs: slotMs, ...options }))))
   const receipts = authority()
   const sent = []
+  const callbacks = []
   function accept(request) {
     const reply = worker({ state: receipts, request: {
       method: request.method, path: '/__tick/run', headers: request.headers, body: request.body,
     } })
     assert.equal(reply.response.status, 202)
+    for (const { message } of reply.logs) {
+      if (message.includes('fastly_tick.worker_callback')) callbacks.push(JSON.parse(message.slice(message.indexOf('{'))))
+    }
     return { status: reply.response.status, headers: Object.fromEntries(reply.response.headers) }
   }
   function beat(binary, nowMs, { fault, receive = accept } = {}) {
@@ -53,7 +58,7 @@ function fixture(ids = ['uptime'], options = {}) {
     const records = receipts.stores.get('worker_state') ?? new Map()
     return [...records.values()].map(item => decodeConditionalKvValue(item.wire).scheduledForMs).sort((a, b) => a - b)
   }
-  return { state, beat, slots, sent, accept }
+  return { state, beat, slots, sent, accept, callbacks }
 }
 
 function replay(binary, { stale, expectStall }) {
@@ -352,5 +357,190 @@ test('competing later sweeps contend for one retry in either candidate position'
     run.beat(subject, warmSlot + 3 * sweepMs, { receive: respond })
     assert.equal(run.sent.filter(id => id === matchingAck.runId).length, 2)
     assert.deepEqual(run.slots(), [warmSlot])
+  }
+})
+
+const spareBuild = enabledReceiver({ timingProfile: 'five-second', slotClaims: true, traceDecisions: true, spareRetries: true })
+after(() => spareBuild.cleanup())
+const spare = spareBuild.binary
+
+// Put the real worker in each position in turn. The other seven are healthy
+// peers returning exact ACKs. Simulate a single failure on the first attempt.
+function rotation(binary, index, failure, {
+  options, fault, beforeBeat, lastBeat = 85000, shortIds = false,
+  beats = [60000, 65000, 70000, 75000, 80000, lastBeat],
+} = {}) {
+  const ids = [...'abcdefgh'].map(id => shortIds ? id : 'peer-' + id)
+  ids[index] = 'uptime'
+  const run = fixture(ids, options)
+  const attempts = []
+  const fences = []
+  const firstTurns = []
+  const retries = []
+  let lookups = 0
+  for (const nowMs of beats) {
+    beforeBeat?.(run, nowMs)
+    const result = run.beat(binary, nowMs, {
+      fault(stage, detail) {
+        if (stage === 'lookup') lookups++
+        return fault?.(stage, detail, nowMs, run)
+      },
+      receive(request) {
+        const headers = Object.fromEntries(request.headers)
+        const id = headers['x-tick-invocation-id']
+        const attempt = Number(headers['x-tick-attempt'])
+        assert.ok(ids.some(workerId => id === workerId + ':slot:60000'))
+        if (attempt === 1) firstTurns.push([id, nowMs])
+        if (id !== matchingAck.runId) return { status: 202, headers: { 'x-tick-invocation-id': id } }
+        attempts.push([attempt, nowMs])
+        if (attempt === 1 && failure === 'before') return { status: 503, headers: {} }
+        const ack = run.accept(request)
+        return attempt === 1 && failure === 'lost' ? { status: 202, headers: {} } : ack
+      },
+    })
+    assert.ok(result.outboundRequests.length <= 2)
+    for (const { message } of result.logs) {
+      if (message.includes('FASTLYTICKWRITEFENCE')) fences.push(JSON.parse(message.slice(message.indexOf('{'))))
+      if (message.includes('FASTLYTICKRETRY')) retries.push(JSON.parse(message.slice(message.indexOf('{'))))
+    }
+  }
+  return { ...run, attempts, firstTurns, fences, retries, lookups }
+}
+
+for (const failure of ['before', 'lost']) {
+  test('eight-worker spare positions recover ' + failure + ' without displacing first attempts', () => {
+    for (let index = 0; index < 8; index++) {
+      const control = rotation(subject, index, failure)
+      const candidate = rotation(spare, index, failure)
+      assert.deepEqual(candidate.firstTurns, control.firstTurns)
+      assert.equal(new Set(candidate.firstTurns.map(([id]) => id)).size, 8)
+      const firstMs = warmSlot + Math.floor(index / 2) * sweepMs
+      const retryMs = 80000 + Math.floor(index % 4 / 2) * sweepMs
+      assert.deepEqual(control.attempts, index < 4 ? [[1, firstMs], [2, retryMs]] : [[1, firstMs]])
+      assert.deepEqual(control.slots(), failure === 'before' && index >= 4 ? [] : [warmSlot])
+      assert.equal(Boolean(control.state.get(store, slotAckKey)), index < 4)
+      assert.deepEqual(candidate.attempts, [[1, firstMs], [2, retryMs]])
+      assert.deepEqual(candidate.slots(), [warmSlot])
+      assert.deepEqual(candidate.callbacks.map(c => [c.attempt, c.receipt]),
+        failure === 'before' ? [[2, 'stored']] : [[1, 'stored'], [2, 'duplicate']])
+      assert.deepEqual(decodeConditionalKvValue(candidate.state.get(store, slotAckKey).wire), matchingAck)
+      assert.deepEqual(candidate.retries, [{
+        FASTLYTICKRETRY: retryMs, INDEX: index, POSITION: index < 4 ? 1 : 2 - index % 2, RESERVED: 1, SENT: 1,
+      }])
+    }
+  })
+}
+
+test('spare mode is gated and leaves healthy traffic and lookup counts unchanged', () => {
+  const config = { timingProfile: 'five-second', dispatchEnabled: true, slotClaims: true, spareRetries: true }
+  for (const override of [{ slotClaims: false }, { dispatchEnabled: false }, { timingProfile: 'standard' }]) {
+    assert.throws(() => buildReceiver(null, { ...config, ...override }), /spareRetries requires/)
+  }
+  const control = rotation(subject, 7, 'healthy')
+  const candidate = rotation(spare, 7, 'healthy')
+  assert.deepEqual(candidate.sent, control.sent)
+  assert.equal(candidate.sent.length, 8)
+  assert.equal(candidate.lookups, control.lookups)
+  assert.equal(candidate.lookups, 28)
+  assert.deepEqual(candidate.retries, [])
+  assert.deepEqual(rotation(spare, 7, 'before', { shortIds: true }).retries,
+    [{ FASTLYTICKRETRY: 85000, INDEX: 7, POSITION: 1, RESERVED: 1, SENT: 1 }])
+})
+
+test('spare positions respect attempt limits, leases, ACK races and the slot boundary', () => {
+  for (const scenario of ['disabled', 'lease', 'deadline', 'late-ack', 'conflict']) {
+    const run = rotation(spare, 6, 'before', {
+      options: scenario === 'disabled' ? { maxAttempts: 1 } : {},
+      lastBeat: scenario === 'deadline' ? 89000 : 85000,
+      beforeBeat({ state }, nowMs) {
+        if (scenario === 'lease' && nowMs === 85000) {
+          const claim = state.get(store, claimKey)
+          seed(state, claimKey, { ...decodeConditionalKvValue(claim.wire), inFlightUntilMs: 86000 }, claim.generation + 1n)
+        }
+      },
+      fault(stage, detail, nowMs, { state }) {
+        if (nowMs < 85000 || stage !== 'insert' || detail.key !== claimKey) return
+        if (scenario === 'late-ack') seed(state, slotAckKey, matchingAck)
+        if (scenario === 'conflict') {
+          const claim = state.get(store, claimKey)
+          seed(state, claimKey, decodeConditionalKvValue(claim.wire), claim.generation + 1n)
+        }
+      },
+    })
+    assert.deepEqual(run.attempts, [[1, 75000]], scenario)
+    assert.deepEqual(run.slots(), [])
+    if (scenario === 'disabled' || scenario === 'lease') assert.deepEqual(run.retries, [])
+    else {
+      assert.equal(run.retries.length, 1)
+      assert.equal(run.retries[0].RESERVED, Number(scenario === 'late-ack'))
+      assert.equal(run.retries[0].SENT, 0)
+    }
+    if (scenario === 'deadline') assert.deepEqual(run.fences.map(f => f.REASON), ['SLOT'])
+  }
+})
+
+test('a spare position can give an unreserved worker its first attempt', () => {
+  const delayed = {
+    fault(stage, detail, nowMs) {
+      if (nowMs === 75000 && stage === 'lookup' && detail.key === claimKey) return { readyDelayMs: 2500 }
+    },
+  }
+  const control = rotation(subject, 7, 'healthy', delayed)
+  const candidate = rotation(spare, 7, 'healthy', delayed)
+  assert.deepEqual(control.attempts, [])
+  assert.deepEqual(candidate.fences.map(f => f.REASON), ['PREPARATION'])
+  assert.deepEqual(candidate.attempts, [[1, 85000]])
+  assert.deepEqual(candidate.callbacks.map(c => [c.attempt, c.receipt]), [[1, 'stored']])
+  assert.deepEqual(candidate.retries, [])
+})
+
+test('no spare retry when both primaries are unsent or the corresponding ACK is ambiguous', () => {
+  for (const scenario of ['unsent', 'mismatch', 'unreadable']) {
+    const run = rotation(spare, 7, 'before', {
+      fault(stage, detail, nowMs, { state }) {
+        if (scenario === 'unsent' && nowMs === 65000 && stage === 'lookup' &&
+            detail.key === 'fastly-tick-v2/claim/peer-c:slot:60000') return { readyDelayMs: 1500 }
+        const ack = 'fastly-tick-v2/ack/peer-d:slot:60000'
+        if (nowMs === 85000 && stage === 'lookup' && detail.key === ack) {
+          if (scenario === 'unreadable') return { status: 1 }
+          if (scenario === 'mismatch') seed(state, ack, matchingAck)
+        }
+      },
+    })
+    if (scenario === 'unsent') {
+      // Both primaries ran out of time in their original turn.
+      assert.deepEqual(run.sent.slice(-2), ['peer-d:slot:60000', 'peer-c:slot:60000'])
+    }
+    assert.deepEqual(run.attempts, [[1, 75000]])
+  }
+})
+
+test('a fresh primary goes first even when the other position can retry', () => {
+  const run = rotation(spare, 7, 'before', {
+    fault(stage, detail, nowMs) {
+      if (nowMs === 65000 && stage === 'insert' && detail.key === 'fastly-tick-v2/claim/peer-c:slot:60000') {
+        return { kvError: 7 }
+      }
+    },
+  })
+  assert.deepEqual(run.sent.slice(-2), ['peer-c:slot:60000', 'uptime:slot:60000'])
+  assert.deepEqual(run.retries, [{ FASTLYTICKRETRY: 85000, INDEX: 7, POSITION: 2, RESERVED: 1, SENT: 1 }])
+})
+
+test('spare retries are limited by actual admitted sweeps', () => {
+  for (const [spacing, expectedControl, expectedSpare] of [[6000, 2, 4], [7500, 0, 0]]) {
+    const beats = []
+    for (let t = warmSlot; t < warmSlot + slotMs; t += spacing) beats.push(t)
+    let recovered = 0, baselineRecovered = 0
+    for (let i = 0; i < 8; i++) {
+      const control = rotation(subject, i, 'before', { beats })
+      const candidate = rotation(spare, i, 'before', { beats })
+      assert.deepEqual(candidate.firstTurns, control.firstTurns)
+      assert.equal(candidate.firstTurns.length, 8)
+      recovered += candidate.slots().length
+      baselineRecovered += control.slots().length
+    }
+    assert.equal(baselineRecovered, expectedControl)
+    assert.equal(recovered, expectedSpare)
   }
 })

@@ -147,7 +147,7 @@ test('independent worker ACK follows durable receipt; repeat matches existing re
     const messages = result.logs.map(log => log.message).filter(line => line.includes('fastly_tick.worker_callback'))
     assert.equal(messages.length, 1)
     assert.deepEqual(JSON.parse(messages[0].slice(messages[0].indexOf('{'))), {
-      event: 'fastly_tick.worker_callback', path: '/__tick/run', SLOT: 60000, receipt,
+      event: 'fastly_tick.worker_callback', path: '/__tick/run', SLOT: 60000, attempt: 1, receipt,
     })
   }
   assert.deepEqual(accepted.outboundRequests, [])
