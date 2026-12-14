@@ -30,7 +30,44 @@ export function management(config, token, request = fetch) {
     }
     return response
   }
+  async function *keys(store, signal) {
+    assert.ok(store === config.receiptStoreId || store === config.stateStoreId)
+    const cursors = new Set()
+    let cursor = ''
+    do {
+      const query = new URLSearchParams({ limit: '997' })
+      if (cursor) query.set('cursor', cursor)
+      const response = await get(store, '?' + query, signal ?? AbortSignal.timeout(15000))
+      const page = await response.json()
+      assert.ok(Array.isArray(page.data) && page.meta && typeof page.meta === 'object', 'Invalid listing')
+      for (const key of page.data) {
+        assert.equal(typeof key, 'string')
+        yield key
+      }
+      cursor = page.meta.next_cursor ?? ''
+      assert.ok(typeof cursor === 'string' && !cursors.has(cursor), 'Invalid listing cursor')
+      cursors.add(cursor)
+    } while (cursor)
+  }
   return {
+    keys,
+    async evidence(key) {
+      assert.match(key, /^qa\/(trace|anomaly)\/\d+$/)
+      const r = await get(config.stateStoreId, '/' + encodeURIComponent(key) + '?consistency=strong', AbortSignal.timeout(15000))
+      const body = await r.json()
+      assert.ok(body.__pulseKv === 1 && body.value?.version === 1, 'Invalid evidence')
+      return body.value
+    },
+    async firstAttempt(runId) {
+      const key = config.receiptPrefix + runId
+      const r = await get(config.receiptStoreId, '/' + encodeURIComponent(key) + '?consistency=strong', AbortSignal.timeout(15000))
+      const { __pulseKv, value } = await r.json()
+      assert.ok(__pulseKv === 1 && value?.version === 1 && value.runId === runId &&
+        value.worker + ':slot:' + value.scheduledForMs === runId, 'Invalid receipt')
+      if (value.firstAttempt === undefined) return null
+      assert.ok(['1', '2'].includes(value.firstAttempt))
+      return Number(value.firstAttempt)
+    },
     async sweep(signal) {
       const response = await get(config.stateStoreId, '/fastly-tick-v1%2Fsweep?consistency=strong', signal)
       const body = await response.json()
@@ -52,27 +89,14 @@ export function management(config, token, request = fetch) {
         if (r) { await r.body?.cancel(); latest[w] = newest }
       }))
       if (config.workers.every(w => latest[w] === newest)) return { latest }
-      const cursors = new Set()
-      let cursor = ''
-      do {
-        const query = new URLSearchParams({ limit: '997' })
-        if (cursor) query.set('cursor', cursor)
-        const response = await get(config.receiptStoreId, '?' + query, signal)
-        const page = await response.json()
-        assert.ok(Array.isArray(page.data) && page.meta && typeof page.meta === 'object', 'Invalid listing')
-        for (const key of page.data) {
-          assert.equal(typeof key, 'string')
-          if (!key.startsWith(config.receiptPrefix)) continue
-          const match = /^([a-z0-9_-]+):slot:([1-9]\d*|0)$/.exec(key.slice(config.receiptPrefix.length))
-          if (!match || !Object.hasOwn(latest, match[1])) continue
-          const slot = Number(match[2])
-          if (slot < config.startMs || slot % config.everyMs || slot + config.everyMs > asOf) continue
-          latest[match[1]] = Math.max(latest[match[1]] ?? -1, slot)
-        }
-        cursor = page.meta.next_cursor ?? ''
-        assert.ok(typeof cursor === 'string' && !cursors.has(cursor), 'Invalid listing cursor')
-        cursors.add(cursor)
-      } while (cursor)
+      for await (const key of keys(config.receiptStoreId, signal)) {
+        if (!key.startsWith(config.receiptPrefix)) continue
+        const match = /^([a-z0-9_-]+):slot:([1-9]\d*|0)$/.exec(key.slice(config.receiptPrefix.length))
+        if (!match || !Object.hasOwn(latest, match[1])) continue
+        const slot = Number(match[2])
+        if (slot < config.startMs || slot % config.everyMs || slot + config.everyMs > asOf) continue
+        latest[match[1]] = Math.max(latest[match[1]] ?? -1, slot)
+      }
       return { latest }
     },
   }

@@ -222,6 +222,7 @@ import { readTickSlot } from '@pulse-compute/fastly-tick/worker'
 | Registry, rotation and ACK records | [registry.md](docs/registry.md) |
 | Retries, leases and outcomes | [redelivery.md](docs/redelivery.md) |
 | Dispatch qualification and combined acceptance | [dispatch.md](docs/dispatch.md) |
+| QA instrumentation and checkpoint readback | [Build profiles](docs/settings.md#built-in-instrumentation) and [reconciliation](docs/operations.md#reconcile-a-qa-window) |
 | Timing profiles and worker settings | [settings.md](docs/settings.md) |
 | Status, logs, per-slot coverage and the stall guard | [operations.md](docs/operations.md) |
 | CI candidates, npm kit and publishing | [release.md](docs/release.md) |

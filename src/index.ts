@@ -1,3 +1,4 @@
+// @observe import
 import { Pulse } from '@pulse-compute/pulse'
 import type { PulseContext } from '@pulse-compute/pulse'
 import type { Sweep, Registry, Delivery, Ack } from './schemas.js'
@@ -79,13 +80,12 @@ async function sendAttempt(ctx: PulseContext, token: string, runId: string, atte
 app.get('/__tick/probe', async (ctx) => {
   // Keep normalized header-list auth and duplicate rejection after the beta.8
   // missing-header fix; this also enforces the explicit header-count bound.
-  const traceDecisions = /* @build traceDecisions */ false
   const headers = ctx.req.headers
   let supplied = ''
   let matches = 0
   let probeKind = 'manual'
   if (headers.length > 64) {
-    if (traceDecisions) ctx.log.info('fastly_tick.admission route=probe kind=unchecked auth=rejected read=unattempted write=unattempted exit=header-limit')
+    // @observe headerLimit
     return ctx.text('unauthorized', { status: 401 })
   }
   for (let i = 0; i < 64 && i < headers.length; i++) {
@@ -99,7 +99,7 @@ app.get('/__tick/probe', async (ctx) => {
     }
   }
   if (matches !== 1 || !supplied) {
-    if (traceDecisions) ctx.log.info('fastly_tick.admission route=probe kind=' + probeKind + ' auth=rejected read=unattempted write=unattempted exit=missing-or-duplicate')
+    // @observe badHeaders
     return ctx.text('unauthorized', { status: 401 })
   }
 
@@ -107,7 +107,7 @@ app.get('/__tick/probe', async (ctx) => {
   const clock = await ctx.time.now()
   const expected = await ctx.secret.get('TICK_PROBE_TOKEN')
   if (!expected || supplied !== expected) {
-    if (traceDecisions) ctx.log.info('fastly_tick.admission route=probe kind=' + probeKind + ' auth=rejected read=unattempted write=unattempted exit=secret-mismatch')
+    // @observe badToken
     return ctx.text('unauthorized', { status: 401 })
   }
 
@@ -123,8 +123,7 @@ app.get('/__tick/probe', async (ctx) => {
   if (clock.status === 'ok') {
     ctx.log.info('{"event":"fastly_tick.probe","receiver":"fastly-tick","kind":"' + probeKind + '","atMs":' + clock.unixEpochMs + ',"receiverPop":null}')
   } else {
-    if (traceDecisions) ctx.log.info('fastly_tick.admission route=probe kind=' + probeKind +
-      ' auth=accepted atMs=-1 read=unattempted write=unattempted exit=clock-unavailable')
+    // @observe clockFailure
     ctx.log.info('{"event":"fastly_tick.probe","receiver":"fastly-tick","kind":"' + probeKind + '","atMs":null,"receiverPop":null}')
     ctx.log.info(ctx.encodeJson({
       event: 'fastly_tick.outcome', receiver: 'fastly-tick', kind: probeKind, atMs: -1,
@@ -141,7 +140,7 @@ app.get('/__tick/probe', async (ctx) => {
   }
 
   if (popMode !== 'all') {
-    if (traceDecisions) ctx.log.info('fastly_tick.admission route=probe kind=' + probeKind + ' auth=accepted read=unattempted write=unattempted exit=pop-unavailable')
+    // @observe popFilter
     ctx.log.info(ctx.encodeJson({
       event: 'fastly_tick.outcome', receiver: 'fastly-tick', kind: probeKind, atMs: clock.unixEpochMs,
       popMode, receiverPop: 'unavailable', admission: 'pop-unavailable', registry: 'not-read',
@@ -162,7 +161,7 @@ app.get('/__tick/probe', async (ctx) => {
     const admission = afterAuth.status !== 'ok' ? 'clock-unavailable' : 'budget-exhausted'
     const responseElapsedMs = afterAuth.status === 'ok' && afterAuth.unixEpochMs >= clock.unixEpochMs ?
       afterAuth.unixEpochMs - clock.unixEpochMs : -1
-    if (traceDecisions) ctx.log.info('fastly_tick.admission route=probe kind=' + probeKind + ' auth=accepted read=unattempted write=unattempted atMs=' + clock.unixEpochMs + ' elapsedMs=' + responseElapsedMs + ' exit=' + admission)
+    // @observe earlyExit
     ctx.log.info(ctx.encodeJson({
       event: 'fastly_tick.outcome', receiver: 'fastly-tick', kind: probeKind, atMs: clock.unixEpochMs,
       popMode, receiverPop: 'unavailable', admission, registry: 'not-read',
@@ -183,26 +182,17 @@ app.get('/__tick/probe', async (ctx) => {
   const seen = await store.getVersioned(key)
   let admission = 'read-failed'
   let due = false
-  let generationTag = '-'
-  let observedNextMs = -1
-  let write = 'unattempted'
-  let writeResult = 'unattempted'
+  // @observe admissionFields
   let workerIndex = 0
   if (seen.status === 'not-found') {
     due = true
   } else if (seen.status === 'found') {
     // Keep explicit bounded value checks without assuming Native typeof support.
     // Use its supported schema validator; the error lane below skips bad data.
-    if (traceDecisions) {
-      const gen = seen.generation
-      if (gen.length === 29) generationTag = gen[23] + gen[24] + gen[25] + gen[26] + gen[27] + gen[28]
-      ctx.state.set('tickAdmissionSchemaTrace', 'fastly_tick.admission route=probe kind=' + probeKind +
-        ' auth=accepted atMs=' + clock.unixEpochMs + ' read=found generationTag=' + generationTag +
-        ' write=unattempted exit=invalid-state')
-    }
+    // @observe seen
     ctx.encodeJson(seen.value, 'tick.Sweep')
     const value = seen.value
-    if (traceDecisions) observedNextMs = value.nextSweepAtMs
+    // @observe observedNext
     // The generic type is not persisted-data validation. Unknown versions and
     // corrupt values fail closed; an operator must repair them, never overwrite.
     if (value.version !== 1 || value.nextSweepAtMs < 0 ||
@@ -245,19 +235,11 @@ app.get('/__tick/probe', async (ctx) => {
       let claimStartedAtMs = beforeClaim.unixEpochMs
       if (seen.status === 'not-found') {
         const claim = await store.insertIfAbsent(key, candidate)
-        if (traceDecisions) {
-          write = 'insert'
-          writeResult = claim.status
-          if (claim.status === 'not-stored') writeResult = claim.status + '/' + claim.reason
-        }
+        // @observe insert
         admission = claim.status
       } else if (seen.status === 'found') {
         const claim = await store.compareAndSwap(key, seen.generation, candidate)
-        if (traceDecisions) {
-          write = 'cas'
-          writeResult = claim.status
-          if (claim.status === 'not-stored') writeResult = claim.status + '/' + claim.reason
-        }
+        // @observe cas
         admission = claim.status
         // A definitely rejected CAS on a sweep overdue by a whole cadence can
         // be a transient stale generation. Recheck once within the same budget.
@@ -266,11 +248,9 @@ app.get('/__tick/probe', async (ctx) => {
           if (recheck.status === 'ok' && recheck.unixEpochMs >= beforeClaim.unixEpochMs &&
               recheck.unixEpochMs - clock.unixEpochMs < kvBudgetMs) {
             const fresh = await store.getVersioned(key)
-            if (traceDecisions) ctx.log.info('fastly_tick.sweep_recheck atMs=' + clock.unixEpochMs +
-              ' firstWrite=conflict read=' + fresh.status)
+            // @observe recheck
             if (fresh.status === 'found') {
-              if (traceDecisions) ctx.state.set('tickAdmissionSchemaTrace', 'fastly_tick.admission route=probe kind=' + probeKind +
-                ' auth=accepted atMs=' + clock.unixEpochMs + ' read=found write=cas result=conflict recheck=invalid-state exit=invalid-state')
+              // @observe recheckInvalid
               ctx.encodeJson(fresh.value, 'tick.Sweep')
               // A stale generation may also carry an older deadline and cursor.
               // Use the fresh value only if it was due at this probe's arrival.
@@ -297,11 +277,7 @@ app.get('/__tick/probe', async (ctx) => {
                     { version: 1, nextSweepAtMs, nextWorkerIndex: retryRotation % 8, rotation: retryRotation })
                   admission = retry.status
                   if (retry.status === 'stored') workerIndex = freshCursor
-                  if (traceDecisions) {
-                    write = 'cas-retry'
-                    writeResult = retry.status
-                    if (retry.status === 'not-stored') writeResult = retry.status + '/' + retry.reason
-                  }
+                  // @observe casRetry
                 }
               }
             }
@@ -325,14 +301,7 @@ app.get('/__tick/probe', async (ctx) => {
     }
   }
 
-  let trace = ''
-  if (traceDecisions) {
-    const dueDecision = due ? 'yes' : admission === 'not-due' ? 'no' : 'unknown'
-    trace = 'fastly_tick.admission route=probe kind=' + probeKind + ' auth=accepted atMs=' + clock.unixEpochMs +
-      ' read=' + seen.status + ' generationTag=' + generationTag + ' observedNextMs=' + observedNextMs +
-      ' due=' + dueDecision + ' write=' + write + ' result=' + writeResult + ' admission=' + admission
-    ctx.state.set('tickAdmissionTrace', trace)
-  }
+  // @observe admission
   // Small authenticated HTTP observations make admission inspectable even while
   // No generation, token, or raw KV payload is exposed.
   if (admission === 'admitted') {
@@ -345,6 +314,7 @@ app.get('/__tick/probe', async (ctx) => {
     // Slot claims retry only on later sweeps. Cover the entire funded ACK
     // window, including time spent committing the claim, before settlement.
     const slotLeaseUntilMs = clock.unixEpochMs + requestWorkBudgetMs - 500
+    // @observe begin
     let dispatch = dispatchEnabled ? 'not-due' : 'disabled'
     let dispatchError = ''
     let ackLatencyMs = -1
@@ -419,6 +389,7 @@ app.get('/__tick/probe', async (ctx) => {
           // Revisit the opposite pair ten seconds after its nominal first turn.
           // Keep an unsettled primary ahead of any substitute. Never advance
           // the durable cursor here or add a third candidate.
+          // @observe primaries
           if (spareSweep && first >= 0 && second >= 0) {
             const slotMs = clock.unixEpochMs - clock.unixEpochMs % 30000
             const cutoff = clock.unixEpochMs + kvBudgetMs
@@ -426,6 +397,7 @@ app.get('/__tick/probe', async (ctx) => {
               slotMs + 0, clock.unixEpochMs + 0, cutoff + 0)
             const secondDone = await settledSlot(ctx, registry.workers[second].id + ':slot:' + slotMs,
               slotMs + 0, clock.unixEpochMs + 0, cutoff + 0)
+            // @observe settledPrimaries
             if (firstDone && secondDone) {
               // In a healthy rotation four ACK reads replace two claim/ACK
               // pairs. Skip already settled substitutes without reading claims.
@@ -435,6 +407,7 @@ app.get('/__tick/probe', async (ctx) => {
                 slotMs + 0, clock.unixEpochMs + 0, cutoff + 0)
               const skipSecond = await settledSlot(ctx, registry.workers[second].id + ':slot:' + slotMs,
                 slotMs + 0, clock.unixEpochMs + 0, cutoff + 0)
+              // @observe settledAlternates
               if (skipFirst) first = -1
               if (skipSecond) second = -1
             } else if (firstDone) {
@@ -442,8 +415,7 @@ app.get('/__tick/probe', async (ctx) => {
               first = second
               second = replacement
             } else if (secondDone) second = (second + 4) % 8
-            if (traceDecisions) ctx.log.info('{"FASTLYTICKSPARE":' + clock.unixEpochMs +
-              ',"P1":' + first + ',"P2":' + second + '}')
+            // @observe spare
           }
           const deliveries = ctx.kv<Delivery>('tick')
           const ackRecords = ctx.kv<Ack>('tick')
@@ -457,30 +429,26 @@ app.get('/__tick/probe', async (ctx) => {
           if (first >= 0) {
             const item = registry.workers[first]
             const attemptLimit = slotClaims && item.maxAttempts > 2 ? 2 : item.maxAttempts
-            let readStatus = 'not-read'
-            let generationTag = '-'
+            // @observe readFields
             let observedSlotMs = -1
             let observedLeaseMs = -1
             let ackCheck = 'not-checked'
-            let reservation = 'skipped'
+            // @observe reservation
             let writeFence = 'none'
-            let retryEligible = 0
-            let retryReserved = 0
-            let retrySent = 0
-            let elapsedMs = -1
+            // @observe retryFields
             const beforeRead = await ctx.time.now()
-            if (traceDecisions && beforeRead.status === 'ok') elapsedMs = beforeRead.unixEpochMs - clock.unixEpochMs
+            // @observe beforeRead
             if (beforeRead.status !== 'ok' || beforeRead.unixEpochMs < clock.unixEpochMs ||
                 beforeRead.unixEpochMs - clock.unixEpochMs >= kvBudgetMs) {
               registryStatus = 'budget-exhausted'
-              reservation = 'read-fence'
+              // @observe readFence
             } else {
               const scheduledForMs = clock.unixEpochMs - (clock.unixEpochMs % item.everyMs)
               const runId = item.id + ':slot:' + scheduledForMs
               const deliveryKey = slotClaims ? 'fastly-tick-v2/claim/' + runId : 'fastly-tick-v1/delivery/' + item.id
               const ackKey = slotClaims ? 'fastly-tick-v2/ack/' + runId : 'fastly-tick-v1/ack/' + item.id
               const deliveryRead = await deliveries.getVersioned(deliveryKey)
-              readStatus = deliveryRead.status
+              // @observe deliveryRead
               let eligible = deliveryRead.status === 'not-found'
               let ready = false
               let retry = false
@@ -493,11 +461,7 @@ app.get('/__tick/probe', async (ctx) => {
               if (deliveryRead.status === 'found') {
                 ctx.state.set('tickPhase', 'delivery')
                 ctx.encodeJson(deliveryRead.value, 'tick.Delivery')
-                if (traceDecisions) {
-                  const gen = deliveryRead.generation
-                  // Low 24 bits of the Native provider's 16-hex-digit generation.
-                  if (gen.length === 29) generationTag = gen[23] + gen[24] + gen[25] + gen[26] + gen[27] + gen[28]
-                }
+                // @observe generation
                 const old = deliveryRead.value
                 observedSlotMs = old.scheduledForMs
                 observedLeaseMs = old.inFlightUntilMs
@@ -559,21 +523,22 @@ app.get('/__tick/probe', async (ctx) => {
                       previousRetryAtMs = old.nextAttemptAtMs
                     } else if (old.nextAttemptAtMs <= beforeRead.unixEpochMs) {
                       retry = true
-                      retryEligible = 1
+                      // @observe retry
                       attemptNumber = old.attempts + 1
                     }
                   }
                 }
               }
               if (eligible || ready || retry || retire || promote) {
+                // @observe attempt1
                 const beforeWrite = await ctx.time.now()
-                if (traceDecisions) elapsedMs = beforeWrite.status === 'ok' ? beforeWrite.unixEpochMs - clock.unixEpochMs : -1
+                // @observe beforeWrite
                 if (beforeWrite.status !== 'ok' || beforeWrite.unixEpochMs < beforeRead.unixEpochMs) writeFence = 'CLOCK'
                 else if (slotClaims && beforeWrite.unixEpochMs + (retry ? item.ackTimeoutMs : 0) >= scheduledForMs + item.everyMs) writeFence = 'SLOT'
                 else if (beforeWrite.unixEpochMs - clock.unixEpochMs >= kvBudgetMs) writeFence = 'PREPARATION'
                 if (beforeWrite.status !== 'ok' || writeFence !== 'none') {
                   registryStatus = 'budget-exhausted'
-                  reservation = 'write-fence'
+                  // @observe writeFence
                 } else if (scheduledForMs + item.everyMs > 253402300799999 ||
                          beforeWrite.unixEpochMs + resolutionMs > 253402300799999) registryStatus = 'invalid-slot'
                 else {
@@ -597,8 +562,7 @@ app.get('/__tick/probe', async (ctx) => {
                     const result = await deliveries.compareAndSwap(deliveryKey, deliveryRead.generation, candidateDelivery)
                     claimed = result.status
                   }
-                  reservation = claimed
-                  if (retry && claimed === 'stored') retryReserved = 1
+                  // @observe claim
                   if (claimed !== 'stored' && claimed !== 'prepared') {
                     ctx.log.info('fastly_tick.selection atMs=' + clock.unixEpochMs + ' workerIndex=' + first +
                       ' enabled=true deliveryRead=' + deliveryRead.status + ' observedSlotMs=' + observedSlotMs +
@@ -627,6 +591,7 @@ app.get('/__tick/probe', async (ctx) => {
                       else if (retryAck !== 'not-found') dispatch = 'retry-suppressed'
                       else {
                         const beforeSend = await ctx.time.now()
+                        // @observe sendCheck1
                         if (beforeSend.status !== 'ok' || beforeSend.unixEpochMs < beforeWrite.unixEpochMs) dispatch = 'clock-unavailable'
                         else if ((slotClaims && beforeSend.unixEpochMs + (retry ? item.ackTimeoutMs : 0) >= scheduledForMs + item.everyMs) ||
                                  beforeSend.unixEpochMs - clock.unixEpochMs >= requestWorkBudgetMs - item.ackTimeoutMs - 500 ||
@@ -642,8 +607,9 @@ app.get('/__tick/probe', async (ctx) => {
                             headerWaitMs = candidateDelivery.inFlightUntilMs - beforeSend.unixEpochMs
                           }
                           const body = '{"worker":"' + item.id + '","scheduledForMs":' + scheduledForMs + '}'
-                          if (retry) retrySent = 1
+                          // @observe sent
                           const reply = await sendAttempt(ctx, workerToken + '', runId, attemptNumber + 0, body, headerWaitMs + 0)
+                          // @observe reply1
                           if (reply === 'timeout' || reply === 'transport') {
                             dispatch = 'unacknowledged'
                             dispatchError = reply
@@ -680,6 +646,7 @@ app.get('/__tick/probe', async (ctx) => {
                                 if (afterAck.unixEpochMs - clock.unixEpochMs < requestWorkBudgetMs - 500) {
                                   ctx.log.info('{"FASTLYTICKSETTLE":"PRIMARYATTEMPT"}')
                                   const saved = await ackRecords.insertIfAbsent(ackKey, { version: 1, runId, scheduledForMs })
+                                  // @observe ack1
                                   if (saved.status === 'stored') ctx.log.info('{"FASTLYTICKSETTLE":"PRIMARYSTORED"}')
                                   else ctx.log.info('{"FASTLYTICKSETTLE":"PRIMARYUNCONFIRMED"}')
                                 }
@@ -740,24 +707,13 @@ app.get('/__tick/probe', async (ctx) => {
                           }
                         }
                       }
+                      // @observe outcome1
                     }
                   }
                 }
               }
             }
-            if (traceDecisions) {
-              // Short worker IDs can redact lowercase decision text in Native logs.
-              if (retryEligible === 1) ctx.log.info('{"FASTLYTICKRETRY":' + clock.unixEpochMs +
-                ',"INDEX":' + first + ',"POSITION":1,"RESERVED":' + retryReserved + ',"SENT":' + retrySent + '}')
-              if (writeFence !== 'none') ctx.log.info('{"FASTLYTICKWRITEFENCE":' + clock.unixEpochMs +
-                ',"INDEX":' + first + ',"POSITION":1,"REASON":"' + writeFence + '"}')
-              ctx.log.info('fastly_tick.decision atMs=' + clock.unixEpochMs + ' workerIndex=' + first +
-                ' position=1 targetSlotMs=' + (clock.unixEpochMs - clock.unixEpochMs % item.everyMs) +
-                ' deliveryRead=' + readStatus + ' observedSlotMs=' + observedSlotMs +
-                ' generationTag=' + generationTag + ' inFlightUntilMs=' + observedLeaseMs +
-                ' ack=' + ackCheck + ' reservation=' + reservation +
-                ' elapsedMs=' + elapsedMs + ' cutoffMs=' + kvBudgetMs)
-            }
+            // @observe decision1
           }
           if (second >= 0) {
             const item = registry.workers[second]
@@ -767,32 +723,28 @@ app.get('/__tick/probe', async (ctx) => {
             const sendCutoffMs = requestWorkBudgetMs - item.ackTimeoutMs - 500
             const preparationCutoffMs = sends > 0 || recovering ? sendCutoffMs : kvBudgetMs
             const slotEnd = clock.unixEpochMs - clock.unixEpochMs % item.everyMs + item.everyMs
-            let readStatus = 'not-read'
-            let generationTag = '-'
+            // @observe readFields
             let observedSlotMs = -1
             let observedLeaseMs = -1
             let ackCheck = 'not-checked'
-            let reservation = 'skipped'
+            // @observe reservation
             let writeFence = 'none'
-            let retryEligible = 0
-            let retryReserved = 0
-            let retrySent = 0
-            let elapsedMs = -1
+            // @observe retryFields
             const beforeRead = await ctx.time.now()
-            if (traceDecisions && beforeRead.status === 'ok') elapsedMs = beforeRead.unixEpochMs - clock.unixEpochMs
+            // @observe beforeRead
             if (beforeRead.status !== 'ok' || beforeRead.unixEpochMs < clock.unixEpochMs ||
                 beforeRead.unixEpochMs - clock.unixEpochMs >= preparationCutoffMs ||
                 (retryFence >= 0 && beforeRead.unixEpochMs < retryFence) ||
                 (recovering && beforeRead.unixEpochMs + item.ackTimeoutMs >= slotEnd)) {
               registryStatus = 'budget-exhausted'
-              reservation = 'read-fence'
+              // @observe readFence
             } else {
               const scheduledForMs = clock.unixEpochMs - (clock.unixEpochMs % item.everyMs)
               const runId = item.id + ':slot:' + scheduledForMs
               const deliveryKey = slotClaims ? 'fastly-tick-v2/claim/' + runId : 'fastly-tick-v1/delivery/' + item.id
               const ackKey = slotClaims ? 'fastly-tick-v2/ack/' + runId : 'fastly-tick-v1/ack/' + item.id
               const deliveryRead = await deliveries.getVersioned(deliveryKey)
-              readStatus = deliveryRead.status
+              // @observe deliveryRead
               let eligible = deliveryRead.status === 'not-found'
               let ready = false
               let retry = false
@@ -805,11 +757,7 @@ app.get('/__tick/probe', async (ctx) => {
               if (deliveryRead.status === 'found') {
                 ctx.state.set('tickPhase', 'delivery')
                 ctx.encodeJson(deliveryRead.value, 'tick.Delivery')
-                if (traceDecisions) {
-                  const gen = deliveryRead.generation
-                  // Low 24 bits of the Native provider's 16-hex-digit generation.
-                  if (gen.length === 29) generationTag = gen[23] + gen[24] + gen[25] + gen[26] + gen[27] + gen[28]
-                }
+                // @observe generation
                 const old = deliveryRead.value
                 observedSlotMs = old.scheduledForMs
                 observedLeaseMs = old.inFlightUntilMs
@@ -873,22 +821,23 @@ app.get('/__tick/probe', async (ctx) => {
                                old.attempts === 1 && old.inFlightUntilMs === expectedLease &&
                                old.nextAttemptAtMs === retryAtMs && old.droppedScheduledForMs === retryDroppedSlot) {
                       retry = true
-                      retryEligible = 1
+                      // @observe retry
                       attemptNumber = old.attempts + 1
                     }
                   }
                 }
               }
               if (retryFence >= 0 ? retry : eligible || ready || retry || retire || promote) {
+                // @observe attempt2
                 const beforeWrite = await ctx.time.now()
-                if (traceDecisions) elapsedMs = beforeWrite.status === 'ok' ? beforeWrite.unixEpochMs - clock.unixEpochMs : -1
+                // @observe beforeWrite
                 if (beforeWrite.status !== 'ok' || beforeWrite.unixEpochMs < beforeRead.unixEpochMs) writeFence = 'CLOCK'
                 else if (slotClaims && beforeWrite.unixEpochMs + (retry ? item.ackTimeoutMs : 0) >= scheduledForMs + item.everyMs) writeFence = 'SLOT'
                 else if (beforeWrite.unixEpochMs - clock.unixEpochMs >= preparationCutoffMs) writeFence = 'PREPARATION'
                 else if (recovering && beforeWrite.unixEpochMs + item.ackTimeoutMs >= slotEnd) writeFence = 'RECOVERY'
                 if (beforeWrite.status !== 'ok' || writeFence !== 'none') {
                   registryStatus = 'budget-exhausted'
-                  reservation = 'write-fence'
+                  // @observe writeFence
                 } else if (scheduledForMs + item.everyMs > 253402300799999 ||
                          beforeWrite.unixEpochMs + resolutionMs > 253402300799999) registryStatus = 'invalid-slot'
                 else {
@@ -912,8 +861,7 @@ app.get('/__tick/probe', async (ctx) => {
                     const result = await deliveries.compareAndSwap(deliveryKey, deliveryRead.generation, candidateDelivery)
                     claimed = result.status
                   }
-                  reservation = claimed
-                  if (retry && claimed === 'stored') retryReserved = 1
+                  // @observe claim
                   if (claimed !== 'stored' && claimed !== 'prepared') {
                     ctx.log.info('fastly_tick.selection atMs=' + clock.unixEpochMs + ' workerIndex=' + second +
                       ' enabled=true deliveryRead=' + deliveryRead.status + ' observedSlotMs=' + observedSlotMs +
@@ -942,6 +890,7 @@ app.get('/__tick/probe', async (ctx) => {
                       else if (retryAck !== 'not-found') dispatch = 'retry-suppressed'
                       else {
                         const beforeSend = await ctx.time.now()
+                        // @observe sendCheck2
                         if (beforeSend.status !== 'ok' || beforeSend.unixEpochMs < beforeWrite.unixEpochMs) dispatch = 'clock-unavailable'
                         else if ((slotClaims && beforeSend.unixEpochMs + (retry ? item.ackTimeoutMs : 0) >= scheduledForMs + item.everyMs) ||
                                  beforeSend.unixEpochMs - clock.unixEpochMs >= sendCutoffMs ||
@@ -950,8 +899,9 @@ app.get('/__tick/probe', async (ctx) => {
                         else {
                           // Only the compiled destination and reserved headers have authority.
                           const body = '{"worker":"' + item.id + '","scheduledForMs":' + scheduledForMs + '}'
-                          if (retry) retrySent = 1
+                          // @observe sent
                           const reply = await sendAttempt(ctx, workerToken + '', runId, attemptNumber + 0, body, item.ackTimeoutMs + 0)
+                          // @observe reply2
                           if (reply === 'timeout' || reply === 'transport') {
                             dispatch = 'unacknowledged'
                             dispatchError = reply
@@ -981,6 +931,7 @@ app.get('/__tick/probe', async (ctx) => {
                                 if (afterAck.unixEpochMs - clock.unixEpochMs < requestWorkBudgetMs - 500) {
                                   ctx.log.info('{"FASTLYTICKSETTLE":"PRIMARYATTEMPT"}')
                                   const saved = await ackRecords.insertIfAbsent(ackKey, { version: 1, runId, scheduledForMs })
+                                  // @observe ack2
                                   if (saved.status === 'stored') ctx.log.info('{"FASTLYTICKSETTLE":"PRIMARYSTORED"}')
                                   else ctx.log.info('{"FASTLYTICKSETTLE":"PRIMARYUNCONFIRMED"}')
                                 }
@@ -1034,37 +985,23 @@ app.get('/__tick/probe', async (ctx) => {
                           }
                         }
                       }
+                      // @observe outcome2
                     }
                   }
                 }
               }
             }
-            if (traceDecisions) {
-              // Short worker IDs can redact lowercase decision text in Native logs.
-              if (retryEligible === 1) ctx.log.info('{"FASTLYTICKRETRY":' + clock.unixEpochMs +
-                ',"INDEX":' + second + ',"POSITION":2,"RESERVED":' + retryReserved + ',"SENT":' + retrySent + '}')
-              if (writeFence !== 'none') ctx.log.info('{"FASTLYTICKWRITEFENCE":' + clock.unixEpochMs +
-                ',"INDEX":' + second + ',"POSITION":2,"REASON":"' + writeFence + '"}')
-              ctx.log.info('fastly_tick.decision atMs=' + clock.unixEpochMs + ' workerIndex=' + second +
-                ' position=2 targetSlotMs=' + (clock.unixEpochMs - clock.unixEpochMs % item.everyMs) +
-                ' deliveryRead=' + readStatus + ' observedSlotMs=' + observedSlotMs +
-                ' generationTag=' + generationTag + ' inFlightUntilMs=' + observedLeaseMs +
-                ' ack=' + ackCheck + ' reservation=' + reservation +
-                ' elapsedMs=' + elapsedMs + ' cutoffMs=' + preparationCutoffMs)
-            }
+            // @observe decision2
           }
 
         }
       }
     }
+    // @observe finish
     // A failed fetch has unknown delivery. Keep the complete-outcome stream
     // scoped to fully observed sweeps and expose the last dispatch independently.
     if (dispatchError !== '') {
-      if (traceDecisions) {
-        const finished = await ctx.time.now()
-        const elapsed = finished.status === 'ok' && finished.unixEpochMs >= clock.unixEpochMs ? finished.unixEpochMs - clock.unixEpochMs : -1
-        ctx.log.info(trace + ' exit=' + dispatchError + ' dispatch=' + dispatch + ' sends=' + sends + ' elapsedMs=' + elapsed)
-      }
+      // @observe dispatchError
       if (redeliveries === 0) return ctx.text('healthy', { headers: {
         'cache-control': 'no-store', 'x-tick-admission': admission,
         'x-tick-dispatch': dispatch, 'x-tick-dispatch-error': dispatchError,
@@ -1078,8 +1015,7 @@ app.get('/__tick/probe', async (ctx) => {
     const afterWork = await ctx.time.now()
     const responseElapsedMs = afterWork.status === 'ok' && afterWork.unixEpochMs >= clock.unixEpochMs ?
       afterWork.unixEpochMs - clock.unixEpochMs : -1
-    if (traceDecisions) ctx.log.info(trace + ' exit=' + dispatch + ' registry=' + registryStatus + ' sends=' + sends +
-      ' elapsedMs=' + responseElapsedMs)
+    // @observe finished
     // Best-effort, closed observations only. Failed log delivery never gates work.
     ctx.log.info(ctx.encodeJson({
       event: 'fastly_tick.outcome', receiver: 'fastly-tick', kind: probeKind, atMs: clock.unixEpochMs,
@@ -1119,7 +1055,7 @@ app.get('/__tick/probe', async (ctx) => {
   const afterSkip = await ctx.time.now()
   const responseElapsedMs = afterSkip.status === 'ok' && afterSkip.unixEpochMs >= clock.unixEpochMs ?
     afterSkip.unixEpochMs - clock.unixEpochMs : -1
-  if (traceDecisions) ctx.log.info(trace + ' exit=' + admission + ' sends=0 elapsedMs=' + responseElapsedMs)
+  // @observe notAdmitted
   ctx.log.info(ctx.encodeJson({
     event: 'fastly_tick.outcome', receiver: 'fastly-tick', kind: probeKind, atMs: clock.unixEpochMs,
     popMode, receiverPop: 'unavailable', admission, registry: 'not-read',
@@ -1161,14 +1097,13 @@ async function currentWorkerSlot(ctx: PulseContext, workerId: string, nowMs: num
 // Read-only status. The legacy selector reads the latest delivery; the slot
 // selector reads the configured worker's current UTC slot, with no history scan.
 app.get('/__tick/status', async (ctx) => {
-  const traceDecisions = /* @build traceDecisions */ false
   const headers = ctx.req.headers
   let supplied = ''
   let matches = 0
   let workerId = ''
   let workerMatches = 0
   if (headers.length > 64) {
-    if (traceDecisions) ctx.log.info('fastly_tick.admission route=status auth=rejected exit=outside-admission')
+    // @observe statusHeader
     return ctx.text('unauthorized', { status: 401 })
   }
   for (let i = 0; i < 64 && i < headers.length; i++) {
@@ -1177,15 +1112,15 @@ app.get('/__tick/status', async (ctx) => {
     if (pair[0] === 'x-tick-worker-id') { workerId = pair[1]; workerMatches++ }
   }
   if (matches !== 1 || !supplied) {
-    if (traceDecisions) ctx.log.info('fastly_tick.admission route=status auth=rejected exit=outside-admission')
+    // @observe statusHeader
     return ctx.text('unauthorized', { status: 401 })
   }
   const expected = await ctx.secret.get('TICK_PROBE_TOKEN')
   if (!expected || supplied !== expected) {
-    if (traceDecisions) ctx.log.info('fastly_tick.admission route=status auth=rejected exit=outside-admission')
+    // @observe statusHeader
     return ctx.text('unauthorized', { status: 401 })
   }
-  if (traceDecisions) ctx.log.info('fastly_tick.admission route=status auth=accepted exit=outside-admission')
+  // @observe statusAuth
   let validWorker = workerMatches <= 1 && (workerMatches === 0 || (workerId.length >= 1 && workerId.length <= 32))
   for (let i = 0; i < 32 && i < workerId.length; i++) {
     const char = workerId[i]
@@ -1302,15 +1237,14 @@ app.error(async (error, ctx, next) => {
     if (phase === 'status-sweep' || phase === 'status-delivery') {
       return ctx.text('status unavailable', { status: 503, headers: { 'cache-control': 'no-store' } })
     }
-    const traceDecisions = /* @build traceDecisions */ false
     if (phase === 'registry' || phase === 'delivery') {
-      if (traceDecisions) ctx.log.info('' + ctx.state.get('tickAdmissionTrace') + ' exit=invalid-' + phase)
+      // @observe invalidWorker
       return ctx.text('healthy', { headers: {
         'cache-control': 'no-store', 'x-tick-admission': 'admitted',
         'x-tick-registry': phase === 'registry' ? 'invalid' : 'invalid-delivery',
       } })
     }
-    if (traceDecisions) ctx.log.info('' + ctx.state.get('tickAdmissionSchemaTrace'))
+    // @observe invalidSweep
     return ctx.text('healthy', { headers: {
       'cache-control': 'no-store', 'x-tick-admission': 'invalid-state',
     } })

@@ -10,11 +10,20 @@ async function tickHandler(ctx: PulseRouteContext) {
   if (scheduledForMs < 0) return ctx.text('invalid invocation', { status: 400 })
   const runId = 'uptime:slot:' + scheduledForMs
 
+  // readTickSlot already verified one bounded, numeric attempt header.
+  const headers = ctx.req.headers
+  let attempt = '0'
+  for (let i = 0; i < 64 && i < headers.length; i++) {
+    const pair = headers[i]
+    if (pair[0] === 'x-tick-attempt') attempt = pair[1]
+  }
+
   // This fixture's complete work is durably recording an accepted invocation.
   // It ACKs after persistence, with no background task or implied execution queue.
   const receipts = ctx.kv<Receipt>('receipts')
   const receiptKey = 'fastly-tick-fixture/' + runId
   const claim = await receipts.insertIfAbsent(receiptKey, {
+    // @observe firstAttempt
     version: 1, runId, worker: 'uptime', scheduledForMs: scheduledForMs,
   })
   if (claim.status === 'conflict') {
@@ -28,13 +37,6 @@ async function tickHandler(ctx: PulseRouteContext) {
     return ctx.text('not accepted', { status: 503 })
   }
   // Log only the matched callback route and verified slot after durable acceptance.
-  // readTickSlot already verified one bounded, numeric attempt header.
-  const headers = ctx.req.headers
-  let attempt = '0'
-  for (let i = 0; i < 64 && i < headers.length; i++) {
-    const pair = headers[i]
-    if (pair[0] === 'x-tick-attempt') attempt = pair[1]
-  }
   const callbackPath = ctx.req.path === '/__tick' ? '/__tick' : '/__tick/run'
   const receiptState = claim.status === 'stored' ? 'stored' : 'duplicate'
   ctx.log.info('{"event":"fastly_tick.worker_callback","path":"' + callbackPath +
