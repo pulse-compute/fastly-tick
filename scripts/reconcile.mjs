@@ -34,11 +34,15 @@ function decode(value, atMs, workers, everyMs) {
     const leaseMs = field('LeaseMs'), nextMs = field('NextMs')
     assert.ok([leaseMs, nextMs].every(t => Number.isSafeInteger(t) && t >= -1))
     const sent = field('Sent') === 1
+    const shortAck = field('ShortAck') === 1
+    // Old v1 traces predate the opt-in short ACK window.
+    assert.ok([undefined, 0, 1].includes(field('ShortAck')))
+    assert.ok(!shortAck || (attempt === 1 && claim === 'stored' && sent))
     const retry = field('Retry') === 1
     assert.ok(retry === (attempt === 2) && (!sent || (attempt > 0 && claim === 'stored')))
     const timed = check >= atMs
     decisions.push({ runId: id + ':slot:' + slot, atMs, kind: value.kind, position, attempt, retry, claim,
-      sent, outcome, fence, read, ackCheck, settlement, leaseMs, nextMs,
+      shortAck, sent, outcome, fence, read, ackCheck, settlement, leaseMs, nextMs,
       remainingWorkMs: timed ? atMs + value.workMs - check : null,
       remainingSlotMs: timed ? slot + everyMs - check : null })
   }
@@ -106,6 +110,7 @@ export async function reconcile(config, api, asOfMs) {
   }
   const decisions = new Map()
   const retries = { eligible: 0, reserved: 0, sent: 0, acked: 0, workerAuditKeys: auditCount }
+  const shortAcks = { sent: 0, acked: 0 }
   const ordered = [...times].sort((a, b) => a - b)
   let longestSpacingMs = null
   for (let i = 1; i < ordered.length; i++) longestSpacingMs = Math.max(longestSpacingMs ?? 0, ordered[i] - ordered[i - 1])
@@ -114,6 +119,10 @@ export async function reconcile(config, api, asOfMs) {
       for (const d of decode(await api.evidence(key), atMs, workers, everyMs)) {
         if (!decisions.has(d.runId)) decisions.set(d.runId, [])
         decisions.get(d.runId).push(d)
+        if (d.shortAck) {
+          shortAcks.sent++
+          if (d.outcome === 'acked') shortAcks.acked++
+        }
         if (d.retry) {
           retries.eligible++
           if (d.claim === 'stored') retries.reserved++
@@ -127,7 +136,7 @@ export async function reconcile(config, api, asOfMs) {
   const incidents = []
   for (const [runId, records] of decisions) {
     const received = receipts.has(receiptPrefix + runId)
-    const relevant = records.filter(d => d.retry || d.fence !== 'none' || d.read === 'failed' ||
+    const relevant = records.filter(d => d.shortAck || d.retry || d.fence !== 'none' || d.read === 'failed' ||
       ['failed', 'mismatch', 'budget-skipped'].includes(d.ackCheck) ||
       (d.claim !== 'skipped' && (d.claim !== 'stored' || d.outcome !== 'acked' || d.settlement !== 'stored')))
     if (!relevant.length) continue
@@ -147,7 +156,7 @@ export async function reconcile(config, api, asOfMs) {
   return {
     firstSlotMs: first, endExclusiveMs: stop, instrumentation, slots, allWorkers,
     opportunities, receipts: opportunities - missing.length, claims: claimCount, receiverAcks: ackCount,
-    receiptsWithoutAck, workers: workersById, retries, retryReceipts, incidents,
+    receiptsWithoutAck, workers: workersById, retries, retryReceipts, shortAcks, incidents,
     evidence: { sweepKeys: times.size, anomalyKeys: anomalies, fetched: details.length,
       incompleteAtMs: unknown, slotsWithKeys: slotsObserved.size,
       firstMs: ordered[0] ?? null, lastMs: ordered.at(-1) ?? null,

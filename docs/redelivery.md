@@ -19,13 +19,17 @@ CAS reserves the next attempt before sending. The request retains the same
 `runId` and `scheduledForMs`; only `x-tick-attempt` increases. Each reservation sets `nextAttemptAtMs = claimTime + resolutionMs`.
 
 - Legacy deliveries set `inFlightUntilMs = claimTime + ackTimeoutMs + 500` and support the opt-in [same-heartbeat retry policy](settings.md#same-heartbeat-retry).
-- Slot claims set `inFlightUntilMs = probeStartMs + 4000 - 500`. The conditional write can take more than 500 ms while leaving enough time for the entire ACK. The lease covers that window and expires before the earliest later-sweep retry. With a 1,000 ms ACK timeout the send check must still occur strictly before 2,500 ms elapsed. Slot expiry and retry checks still apply.
+- Slot claims set `inFlightUntilMs = probeStartMs + 4000 - 500`. The conditional write can take more than 500 ms while leaving enough time for the entire ACK. The lease covers that window and expires before the earliest later-sweep retry. With a full 1,000 ms ACK timeout the send check must still occur strictly before 2,500 ms elapsed. Slot expiry and retry checks still apply.
 
 
 A confirmed write is required: conflict, failed and unknown claims never send,
 even when an unknown write actually committed.
 
-The pre-send fence requires enough time for the entire ACK budget within both
+The [late first attempt experiment](settings.md#experimental-late-first-attempts)
+can select a 500 ms ACK budget for a fresh slot claim. Retries always require
+the full configured timeout.
+
+The pre-send fence requires enough time for the entire selected ACK budget within both
 the attempt's in-flight deadline and the request work budget. Slow claims,
 missing credentials or process termination can consume an attempt without a
 send; that is deliberate conservative accounting. Elapsed fences cannot cancel

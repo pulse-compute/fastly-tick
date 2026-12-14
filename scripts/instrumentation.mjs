@@ -6,7 +6,7 @@ import { decisionFields, stdout } from './receiver-trace.mjs'
 const initial = {
   Primary: '', PrimaryDone: 0, AlternateDone: 0, Id: '', Slot: -1, Read: 'not-read', Claim: 'skipped', Attempt: 0, Sent: 0,
   Outcome: 'skipped', Ack: 'not-checked', Settlement: 'unattempted',
-  Fence: 'none', CheckMs: -1, LeaseMs: -1, NextMs: -1, Retry: 0,
+  Fence: 'none', ShortAck: 0, CheckMs: -1, LeaseMs: -1, NextMs: -1, Retry: 0,
 }
 const fields = Object.fromEntries(['p1', 'p2'].flatMap(p =>
   Object.entries(initial).map(([key, value]) => [p + key, value])))
@@ -60,10 +60,14 @@ if (${all ? 'true' : 'exceptional'}) {
     hooks['attempt' + n] = `if (!retire) ${p}Attempt = attemptNumber`
     hooks['sendCheck' + n] = `if (beforeSend.status === 'ok') {
   ${p}CheckMs = beforeSend.unixEpochMs
+  if (ackWindowMs < item.ackTimeoutMs) {
+    ${p}ShortAck = 1
+    exceptional = true
+  }
   if (beforeSend.unixEpochMs < beforeWrite.unixEpochMs) ${p}Fence = 'SEND_CLOCK'
   else if (beforeSend.unixEpochMs + (retry ? item.ackTimeoutMs : 0) >= scheduledForMs + item.everyMs) ${p}Fence = 'SEND_SLOT'
-  else if (beforeSend.unixEpochMs - clock.unixEpochMs >= requestWorkBudgetMs - item.ackTimeoutMs - 500) ${p}Fence = 'SEND_WORK'
-  else if (beforeSend.unixEpochMs + item.ackTimeoutMs > candidateDelivery.inFlightUntilMs) ${p}Fence = 'SEND_LEASE'
+  else if (beforeSend.unixEpochMs - clock.unixEpochMs >= requestWorkBudgetMs - ackWindowMs - 500) ${p}Fence = 'SEND_WORK'
+  else if (beforeSend.unixEpochMs + ackWindowMs > candidateDelivery.inFlightUntilMs) ${p}Fence = 'SEND_LEASE'
   ${n === 2 ? "else if (recovering && beforeSend.unixEpochMs + item.ackTimeoutMs >= slotEnd) p2Fence = 'SEND_RECOVERY'" : ''}
 } else ${p}Fence = 'SEND_CLOCK'`
     hooks['reply' + n] = `${p}Sent = 1

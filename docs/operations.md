@@ -324,6 +324,10 @@ It requires no previous ledger. Only Fastly management GETs are issued.
   The report joins decisions by exact invocation ID. An empty decision list
   identifies a miss without an observed decision. A matched decision can
   narrow the cause without proving the cause of a missing receipt.
+- `shortAcks.sent` and `shortAcks.acked` count observed first sends with a
+  shortened ACK deadline and their timely responses. They are included in
+  `incidents` even on success. Older records lack the `p1ShortAck` and
+  `p2ShortAck` markers and contribute no observed short waits.
 - The retry counts separate eligibility, confirmed reservation, send and
   timely ACK. For observed retries with a receipt, the fixture's first writer
   distinguishes delivery first stored on retry from delivery already stored
