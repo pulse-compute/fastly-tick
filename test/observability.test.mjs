@@ -416,11 +416,18 @@ test('complete-slot census separates sampled admissions, partial outcomes and wo
   assert.deepEqual(report.slots.map(s => s.admittedObserved), [2, 0, 1, 0])
   assert.deepEqual(report.slots.map(s => s.unknownSends), [1, 0, 0, 0])
   assert.deepEqual(report.slots[0].bySendsObserved, [0, 1, 0])
+  assert.equal(report.allWorkersDeliveredSlots, 0)
+  assert.equal(report.observedSweeps, 3)
+  assert.equal(report.productiveSweepsObserved, 2)
+  assert.equal(report.slotsWithObservedSweeps, 2)
+  assert.equal(report.longestObservedSweepSpacingMs, 20001)
   assert.equal(report.slotsObservedWithRequiredSweeps, 1)
   const sparse = await qualifySlots({ ...config, receiptPrefix: 'fastly-tick-fixture/' },
     ['a', 'b', 'c'].map(w => 'fastly-tick-fixture/' + w + ':slot:120000'), [], 'managed-tail')
   assert.equal(sparse.slotsObservedWithRequiredSweeps, 0)
   assert.equal(sparse.slotsWithRequiredSweepsProven, 1)
+  assert.equal(sparse.allWorkersDeliveredSlots, 1)
+  assert.equal(sparse.longestObservedSweepSpacingMs, null)
   const zeroSend = { ...event, sends: 0, acks: 0, ackLatencyOneMs: -1 }
   const partial = await qualifySlots(config, ['receipt/a:slot:120000'], [JSON.stringify(zeroSend)], 'named-stdout')
   assert.equal(partial.slots[0].minimumAdmissions, 2)

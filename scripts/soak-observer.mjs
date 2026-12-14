@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export function configuration({ startMs, endMs, intervalMs, everyMs, workers, stateStoreId, receiptStoreId,
-  receiptPrefix = 'fastly-tick-fixture/' }) {
+  receiptPrefix = 'fastly-tick-fixture/', latestSlotOnly = false }) {
   for (const id of [stateStoreId, receiptStoreId]) assert.match(id, /^[a-zA-Z0-9]{10,64}$/)
   assert.ok([startMs, endMs, intervalMs, everyMs].every(Number.isSafeInteger))
   assert.ok(startMs >= 0 && endMs > startMs && endMs <= 253402300799999)
@@ -13,7 +13,10 @@ export function configuration({ startMs, endMs, intervalMs, everyMs, workers, st
   assert.ok(Array.isArray(workers) && workers.length >= 1 && workers.length <= 8)
   assert.ok(workers.every(w => typeof w === 'string' && /^[a-z0-9_-]{1,32}$/.test(w)) && new Set(workers).size === workers.length)
   assert.ok(typeof receiptPrefix === 'string' && receiptPrefix.length > 0)
-  return { startMs, endMs, intervalMs, everyMs, workers: [...workers].sort(), stateStoreId, receiptStoreId, receiptPrefix }
+  assert.equal(typeof latestSlotOnly, 'boolean')
+  const config = { startMs, endMs, intervalMs, everyMs, workers: [...workers].sort(), stateStoreId, receiptStoreId, receiptPrefix }
+  // Preserve the ledger path of existing full-history configurations.
+  return latestSlotOnly ? { ...config, latestSlotOnly } : config
 }
 
 // Only local evidence is writable. The token is sent exclusively to these management GETs.
@@ -82,12 +85,16 @@ export function management(config, token, request = fetch) {
       // The newest completed slot is the only possible upper bound. This keeps
       // the healthy path constant in store size. On a miss, enumerate all pages.
       const newest = Math.floor(asOf / config.everyMs) * config.everyMs - config.everyMs
+      if (config.latestSlotOnly && newest < config.startMs) return { latest, slotMs: null, missing: [] }
       if (newest < config.startMs) return { latest }
       await Promise.all(config.workers.map(async w => {
         const key = config.receiptPrefix + w + ':slot:' + newest
         const r = await get(config.receiptStoreId, '/' + encodeURIComponent(key) + '?consistency=strong', signal, true)
         if (r) { await r.body?.cancel(); latest[w] = newest }
       }))
+      if (config.latestSlotOnly) {
+        return { latest, slotMs: newest, missing: config.workers.filter(w => latest[w] === null) }
+      }
       if (config.workers.every(w => latest[w] === newest)) return { latest }
       for await (const key of keys(config.receiptStoreId, signal)) {
         if (!key.startsWith(config.receiptPrefix)) continue
@@ -156,6 +163,8 @@ export function status(config, directory, asOf = Date.now()) {
   const gaps = []
   const incomplete = []
   let next = 0, count = 0, lastBeat = null, previous = null, latestReceipts = null
+  let finishedHeartbeats = 0, sweepReads = 0, receiptReads = 0
+  let comparisons = 0, frozenSince = null, longestObservedOverdueMs = null
   let sweepState = 'unknown', receiptState = 'unknown', lastSweep = null
   const gap = (first, end) => {
     if (first < end) gaps.push({ fromMs: config.startMs + first * config.intervalMs,
@@ -171,30 +180,47 @@ export function status(config, directory, asOf = Date.now()) {
     lastBeat = beat.at
     const sweep = read(dir, 'sweep')
     const receipts = read(dir, 'receipts')
+    const visible = result => result && result.at <= asOf && result.at < config.endMs
+    if (index < finished) {
+      finishedHeartbeats++
+      if (visible(sweep) && sweep.ok) sweepReads++
+      if (visible(receipts) && receipts.ok) receiptReads++
+    }
     // A missing result in a finished interval is evidence of incomplete
     // observation even if the next invocation recovered.
     for (const [source, result] of [['sweep', sweep], ['receipts', receipts]]) {
-      if (result && result.at <= asOf && !result.ok) incomplete.push({ atMs: beat.at, source, error: result.error })
-      else if (index < finished && (!result || result.at > asOf)) incomplete.push({ atMs: beat.at, source, error: 'no-result' })
+      if (visible(result) && !result.ok) incomplete.push({ atMs: beat.at, source, error: result.error })
+      else if (index < finished && !visible(result)) incomplete.push({ atMs: beat.at, source, error: 'no-result' })
     }
     sweepState = 'unknown'
-    if (sweep?.ok && sweep.at <= asOf) {
+    if (visible(sweep) && sweep.ok) {
       sweepState = 'observed'
       if (previous?.index === index - 1 && previous.at < sweep.at) {
+        comparisons++
+        longestObservedOverdueMs ??= 0
         if (sweep.nextSweepAtMs > previous.nextSweepAtMs) sweepState = 'advancing'
         else if (sweep.nextSweepAtMs < previous.nextSweepAtMs) sweepState = 'regressed'
         else if (previous.nextSweepAtMs <= previous.at && sweep.nextSweepAtMs <= sweep.at) sweepState = 'stalled'
       }
+      if (sweepState === 'stalled') {
+        frozenSince ??= previous.at
+        longestObservedOverdueMs = Math.max(longestObservedOverdueMs, sweep.at - frozenSince)
+      } else frozenSince = null
       previous = { ...sweep, index }
       lastSweep = sweep
-    } else previous = null
-    receiptState = receipts?.at <= asOf && receipts.ok ? 'observed' : 'unknown'
+    } else {
+      previous = null
+      frozenSince = null
+    }
+    receiptState = visible(receipts) && receipts.ok ? 'observed' : 'unknown'
     if (receiptState === 'observed') latestReceipts = { asOfMs: beat.at, ...receipts }
   }
   gap(next, finished)
   const observer = next < finished ? 'missing-heartbeat' : lastBeat === null ? 'awaiting-heartbeat' : 'observed'
   if (observer !== 'observed') { sweepState = 'unknown'; receiptState = 'unknown' }
-  return { asOfMs: asOf, observer, heartbeats: count, lastHeartbeatMs: lastBeat, gaps, incomplete, sweepState, lastSweep, receiptState, latestReceipts }
+  return { asOfMs: asOf, observer, heartbeats: count, lastHeartbeatMs: lastBeat, gaps, incomplete,
+    completedIntervals: { expected: finished, heartbeats: finishedHeartbeats, sweepReads, receiptReads },
+    sweepState, lastSweep, comparisons, longestObservedOverdueMs, receiptState, latestReceipts }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

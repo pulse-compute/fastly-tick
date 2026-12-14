@@ -61,9 +61,19 @@ export async function qualifySlots({ startMs, endMs, everyMs, workers, receiptPr
     slot.minimumAdmissions = Math.max(slot.admittedObserved,
       Math.ceil((slot.receipts + 2 * zeroSend + oneSend) / 2))
   }
+  const sweepTimes = [...sweeps.keys()].sort((a, b) => a - b)
+  let longestObservedSweepSpacingMs = null
+  for (let i = 1; i < sweepTimes.length; i++) {
+    longestObservedSweepSpacingMs = Math.max(longestObservedSweepSpacingMs ?? 0, sweepTimes[i] - sweepTimes[i - 1])
+  }
   const opportunities = slots.length * workers.length
   return { source, startMs, endMs, everyMs, receiptPrefix, requiredSweeps, completeSlots: slots.length, opportunities,
     totalReceipts, coverage: opportunities ? totalReceipts / opportunities : null, perWorker,
+    allWorkersDeliveredSlots: slots.filter(slot => slot.receipts === workers.length).length,
+    observedSweeps: sweepTimes.length,
+    productiveSweepsObserved: [...sweeps.values()].filter(sends => sends > 0).length,
+    slotsWithObservedSweeps: slots.filter(slot => slot.admittedObserved > 0).length,
+    longestObservedSweepSpacingMs,
     slotsObservedWithRequiredSweeps: slots.filter(s => s.admittedObserved >= requiredSweeps).length,
     slotsWithRequiredSweepsProven: slots.filter(s => s.minimumAdmissions >= requiredSweeps).length,
     scope: 'Complete UTC slots and durable receipts. Log counts are observed lower bounds. Missing logs leave actual admissions and sends unknown.',
