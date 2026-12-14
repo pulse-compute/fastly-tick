@@ -159,12 +159,14 @@ settlements land needs no ACK-record writes. There are two explicit delivery blo
 writes/fetches inside read loops; the scan itself is pure and literally capped at
 eight. No compiler/runtime/package is patched.
 
-Admission and preparation for the first send use a 1,500 ms elapsed cutoff. After
+By default admission and preparation for the first send use a 1,500 ms elapsed cutoff. After
 a worker fetch, the next candidate can use the remaining time in the same
 4,000 ms work budget. The receiver reserves the candidate's full ACK timeout
 plus 500 ms for settlement. For a 1,000 ms ACK timeout the cutoff is 2,500 ms
 from probe start. The receiver checks before the delivery read, fallback ACK
 lookup, reservation and send. An in-progress provider KV wait can cross a cutoff.
+The [late first attempt experiment](settings.md#experimental-late-first-attempts)
+adds a bounded shorter wait for fresh slot claims in opted-in builds.
 
 Authenticated winner responses expose bounded counts via `x-tick-workers-considered`,
 `x-tick-workers-selected`, and `x-tick-sends`, plus `x-tick-registry`. These are

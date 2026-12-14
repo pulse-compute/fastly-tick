@@ -24,7 +24,7 @@
     "test:native-logs": "node test/native.mjs --require-logs",
     "test:trigger": "node --test test/trigger.test.mjs",
     "test:wasm": "node scripts/test-wasm.mjs",
-    "test:instrumentation": "node --test test/instrumentation.test.mjs",
+    "test:instrumentation": "node --test --test-concurrency=1 test/instrumentation.test.mjs test/late-first-attempt.test.mjs",
     "dev": "pulse dev",
     "build": "pulse build",
     "build:profile": "node scripts/build-profile.mjs",

@@ -35,11 +35,13 @@ that advanced the deadline past probe arrival leaves this probe with a conflict.
 An invalid reread skips with `invalid-state`. The one-retry limit bounds work
 when reads stay stale. Creation conflicts and uncertain writes skip recovery.
 
-The receiver checks the original 1,500 ms budget before the extra read, before
+The receiver checks the configured KV budget before the extra read, before
 the CAS, and after a confirmed write. Each successful write sets `nextSweepAtMs`
 to its own claim start time plus the configured resolution.
 The `standard` build uses a 15,000ms resolution. The `five-second` build
-uses 5,000ms. Both use a 1,500ms KV elapsed-time fence. Select the matching
+uses 5,000ms. Both default to a 1,500 ms KV elapsed-time fence. The
+[five-second isolation build](settings.md#experimental-late-first-attempts)
+also accepts 2,000 ms. Select the matching
 trigger and receiver [profile](settings.md) when building. A stale read may attempt a claim, but a stale
 generation must lose at the write authority. `conflict`, `not-stored`, and
 `unknown` never authorize work. Do not infer success by reading back an uncertain
@@ -111,7 +113,7 @@ skip solution: expiry returns a terminal 504 before application continuation.
 The app therefore does not configure it as a pretend KV budget.
 
 Elapsed-time checks after the read and after a confirmed write prevent starting
-more work after the 1,500ms budget or a backwards clock sample. They cannot
+more work after the configured admission budget or a backwards clock sample. They cannot
 interrupt an already pending hostcall. A late read never starts a claim; a late
 confirmed write remains committed but does not admit work. Ordinary returned KV
 errors produce a healthy skip, possibly after the trigger has already timed out.

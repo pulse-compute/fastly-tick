@@ -23,11 +23,75 @@ Use a fresh output directory. The command compiles an isolated copy of the recei
 | Health check and trigger backend timeout | 5,000 | 4,500 |
 | Response reserve | 1,000 | 500 |
 | Receiver work budget | 4,000 | 4,000 |
-| Receiver KV budget | 1,500 | 1,500 |
+| Default receiver KV budget | 1,500 | 1,500 |
 | Worker backend first-byte timeout | 1,000 | 3,000 |
 | Maximum worker ACK deadline | 1,000 | 1,000 |
 
 The default profile is `standard`. Both profiles default dispatch off. The authenticated status route reports the executing build's `timingProfile`, `dispatch` switch and time budgets. A registry entry can pause its worker independently. Terraform activation selects which service version serves.
+
+## Experimental late first attempts
+
+The following isolated QA build keeps the four-second work ceiling and two-send
+limit. Set `lateFirstAttempts` to false for the matching control. Both builds
+use the same 2,000 ms KV preparation budget as the instrumented two-hour soak.
+
+```json
+{
+  "timingProfile": "five-second",
+  "dispatchEnabled": true,
+  "slotClaims": true,
+  "spareRetries": true,
+  "kvBudgetMs": 2000,
+  "lateFirstAttempts": true,
+  "traceDecisions": true,
+  "instrumentation": "full"
+}
+```
+
+`kvBudgetMs` accepts 1,500 (default) or 2,000. The 2,000 ms setting and
+`lateFirstAttempts` (default false) each require the five-second profile,
+dispatch and slot claims. The status route reports the selected KV budget.
+The build manifest records both options.
+
+For a worker with a 1,000 ms ACK timeout, the receiver makes the following
+decision after a confirmed fresh claim, measured from the probe start.
+
+| Elapsed | First send |
+| --- | --- |
+| Below 2,500 ms | Keep the configured ACK timeout. |
+| 2,500 through 2,999 ms | Allow a 500 ms wait only if the slot has more than 500 ms left and the lease covers the wait. |
+| 3,000 ms or later | Skip the send. |
+
+The shorter wait only applies when the configured wait exceeds 500 ms and
+would fail the work check. Both the fetch and ACK acceptance use the same
+deadline. The receiver still reserves 500 ms for settlement. After a returned
+first fetch, the second position may start a claim lookup until 3,000 ms
+if the shorter wait fits. Only a missing claim can use the extra time to
+reserve. Retry and transport recovery keep their original deadlines. No
+expired slot is replayed.
+
+A short wait can leave a durable worker receipt without a timely receiver
+ACK. Workers must deduplicate the stable invocation ID. Compare receipts,
+ACKs, timeouts, retries and CPU against the control before rollout. Every
+short-window send is exceptional for recording purposes, even when ACKed.
+
+### Replay evidence
+
+The two-hour QA run on December 14, 2026 recorded four sweeps in each of
+the three affected slots. The local Native replay uses those offsets and
+starting cursors. It injects elapsed time at the observed gate without
+assuming which provider operation consumed that time.
+
+| UTC slot | Control | Candidate with immediate synthetic ACKs |
+| --- | --- | --- |
+| 02:06 | f blocked after claim, e skipped before read | 8/8 |
+| 02:31 | a blocked after claim | 8/8 |
+| 02:40 | h blocked before reservation | 8/8 |
+
+The control reproduced 20/24 ACKs. A 250 ms reply after the first send at
+2,771 ms still leaves too little time for the second position. Hosted
+recovery rates remain unmeasured. Run `npm run test:instrumentation` after
+building both applications to repeat the replay and boundary tests.
 
 ## Built-in instrumentation
 

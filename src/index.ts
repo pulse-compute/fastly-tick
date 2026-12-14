@@ -118,7 +118,8 @@ app.get('/__tick/probe', async (ctx) => {
   const dispatchEnabled = /* @build dispatchEnabled */ false
   const slotClaims = /* @build slotClaims */ false
   const spareRetries = /* @build spareRetries */ false
-  const kvBudgetMs = 1500
+  const lateFirstAttempts = /* @build lateFirstAttempts */ false
+  const kvBudgetMs = /* @build kvBudgetMs */ 1500
   // Caller-supplied kind and location headers carry no admission authority.
   if (clock.status === 'ok') {
     ctx.log.info('{"event":"fastly_tick.probe","receiver":"fastly-tick","kind":"' + probeKind + '","atMs":' + clock.unixEpochMs + ',"receiverPop":null}')
@@ -313,7 +314,10 @@ app.get('/__tick/probe', async (ctx) => {
     const requestWorkBudgetMs = 4000
     // Slot claims retry only on later sweeps. Cover the entire funded ACK
     // window, including time spent committing the claim, before settlement.
-    const slotLeaseUntilMs = clock.unixEpochMs + requestWorkBudgetMs - 500
+    const settlementReserveMs = 500
+    const shortAckMs = 500
+    const lateCutoffMs = requestWorkBudgetMs - settlementReserveMs - shortAckMs
+    const slotLeaseUntilMs = clock.unixEpochMs + requestWorkBudgetMs - settlementReserveMs
     // @observe begin
     let dispatch = dispatchEnabled ? 'not-due' : 'disabled'
     let dispatchError = ''
@@ -591,14 +595,22 @@ app.get('/__tick/probe', async (ctx) => {
                       else if (retryAck !== 'not-found') dispatch = 'retry-suppressed'
                       else {
                         const beforeSend = await ctx.time.now()
+                        // A new slot claim that would otherwise miss SEND_WORK may use
+                        // a bounded 500 ms ACK window. Do not cut a retry's timeout.
+                        let ackWindowMs = item.ackTimeoutMs
+                        if (lateFirstAttempts && eligible && item.ackTimeoutMs > shortAckMs &&
+                            beforeSend.status === 'ok' && beforeSend.unixEpochMs >= beforeWrite.unixEpochMs &&
+                            beforeSend.unixEpochMs - clock.unixEpochMs >= requestWorkBudgetMs - item.ackTimeoutMs - 500 &&
+                            beforeSend.unixEpochMs - clock.unixEpochMs < lateCutoffMs &&
+                            beforeSend.unixEpochMs + shortAckMs < scheduledForMs + item.everyMs) ackWindowMs = shortAckMs
                         // @observe sendCheck1
                         if (beforeSend.status !== 'ok' || beforeSend.unixEpochMs < beforeWrite.unixEpochMs) dispatch = 'clock-unavailable'
                         else if ((slotClaims && beforeSend.unixEpochMs + (retry ? item.ackTimeoutMs : 0) >= scheduledForMs + item.everyMs) ||
-                                 beforeSend.unixEpochMs - clock.unixEpochMs >= requestWorkBudgetMs - item.ackTimeoutMs - 500 ||
-                                 beforeSend.unixEpochMs + item.ackTimeoutMs > candidateDelivery.inFlightUntilMs) dispatch = 'budget-exhausted'
+                                 beforeSend.unixEpochMs - clock.unixEpochMs >= requestWorkBudgetMs - ackWindowMs - 500 ||
+                                 beforeSend.unixEpochMs + ackWindowMs > candidateDelivery.inFlightUntilMs) dispatch = 'budget-exhausted'
                         else {
                           // Only the compiled destination and reserved headers have authority.
-                          let headerWaitMs = item.ackTimeoutMs
+                          let headerWaitMs = ackWindowMs
                           if (!slotClaims && second === -1 && item.sameHeartbeatRetry === true && attemptNumber === 1 && item.maxAttempts >= 2 &&
                               candidateDelivery.inFlightUntilMs + item.ackTimeoutMs + 500 < clock.unixEpochMs + requestWorkBudgetMs &&
                               candidateDelivery.inFlightUntilMs + item.ackTimeoutMs < scheduledForMs + item.everyMs) {
@@ -629,7 +641,7 @@ app.get('/__tick/probe', async (ctx) => {
                             if (afterAck.status !== 'ok' || afterAck.unixEpochMs < beforeSend.unixEpochMs) dispatch = 'clock-unavailable'
                             else {
                               ackLatencyMs = afterAck.unixEpochMs - beforeSend.unixEpochMs
-                              if (ackLatencyMs >= item.ackTimeoutMs) dispatch = 'late-ack'
+                              if (ackLatencyMs >= ackWindowMs) dispatch = 'late-ack'
                               else if (reply === 'matched') dispatch = 'acked'
                               else dispatch = 'unacknowledged'
                               if (dispatch === 'acked') {
@@ -721,7 +733,13 @@ app.get('/__tick/probe', async (ctx) => {
             const recovering = retryFence >= 0 || dispatchError !== ''
             // A stacked attempt shares the probe clock and leaves time for its ACK and settlement.
             const sendCutoffMs = requestWorkBudgetMs - item.ackTimeoutMs - 500
-            const preparationCutoffMs = sends > 0 || recovering ? sendCutoffMs : kvBudgetMs
+            // Only a fresh second position can use the extra preparation time.
+            // A pending claim still needs the full retry window, even after a slow read.
+            const normalCutoffMs = sends > 0 || recovering ? sendCutoffMs : kvBudgetMs
+            let preparationCutoffMs = normalCutoffMs
+            if (lateFirstAttempts && sends > 0 && !recovering && item.ackTimeoutMs > shortAckMs) {
+              preparationCutoffMs = lateCutoffMs
+            }
             const slotEnd = clock.unixEpochMs - clock.unixEpochMs % item.everyMs + item.everyMs
             // @observe readFields
             let observedSlotMs = -1
@@ -734,6 +752,7 @@ app.get('/__tick/probe', async (ctx) => {
             // @observe beforeRead
             if (beforeRead.status !== 'ok' || beforeRead.unixEpochMs < clock.unixEpochMs ||
                 beforeRead.unixEpochMs - clock.unixEpochMs >= preparationCutoffMs ||
+                (beforeRead.unixEpochMs - clock.unixEpochMs >= normalCutoffMs && beforeRead.unixEpochMs + shortAckMs >= slotEnd) ||
                 (retryFence >= 0 && beforeRead.unixEpochMs < retryFence) ||
                 (recovering && beforeRead.unixEpochMs + item.ackTimeoutMs >= slotEnd)) {
               registryStatus = 'budget-exhausted'
@@ -744,6 +763,7 @@ app.get('/__tick/probe', async (ctx) => {
               const deliveryKey = slotClaims ? 'fastly-tick-v2/claim/' + runId : 'fastly-tick-v1/delivery/' + item.id
               const ackKey = slotClaims ? 'fastly-tick-v2/ack/' + runId : 'fastly-tick-v1/ack/' + item.id
               const deliveryRead = await deliveries.getVersioned(deliveryKey)
+              if (deliveryRead.status !== 'not-found') preparationCutoffMs = normalCutoffMs
               // @observe deliveryRead
               let eligible = deliveryRead.status === 'not-found'
               let ready = false
@@ -834,6 +854,8 @@ app.get('/__tick/probe', async (ctx) => {
                 if (beforeWrite.status !== 'ok' || beforeWrite.unixEpochMs < beforeRead.unixEpochMs) writeFence = 'CLOCK'
                 else if (slotClaims && beforeWrite.unixEpochMs + (retry ? item.ackTimeoutMs : 0) >= scheduledForMs + item.everyMs) writeFence = 'SLOT'
                 else if (beforeWrite.unixEpochMs - clock.unixEpochMs >= preparationCutoffMs) writeFence = 'PREPARATION'
+                else if (beforeWrite.unixEpochMs - clock.unixEpochMs >= normalCutoffMs &&
+                         beforeWrite.unixEpochMs + shortAckMs >= slotEnd) writeFence = 'SLOT'
                 else if (recovering && beforeWrite.unixEpochMs + item.ackTimeoutMs >= slotEnd) writeFence = 'RECOVERY'
                 if (beforeWrite.status !== 'ok' || writeFence !== 'none') {
                   registryStatus = 'budget-exhausted'
@@ -890,17 +912,25 @@ app.get('/__tick/probe', async (ctx) => {
                       else if (retryAck !== 'not-found') dispatch = 'retry-suppressed'
                       else {
                         const beforeSend = await ctx.time.now()
+                        // A new slot claim that would otherwise miss SEND_WORK may use
+                        // a bounded 500 ms ACK window. Do not cut a retry's timeout.
+                        let ackWindowMs = item.ackTimeoutMs
+                        if (lateFirstAttempts && eligible && !recovering && item.ackTimeoutMs > shortAckMs &&
+                            beforeSend.status === 'ok' && beforeSend.unixEpochMs >= beforeWrite.unixEpochMs &&
+                            beforeSend.unixEpochMs - clock.unixEpochMs >= requestWorkBudgetMs - item.ackTimeoutMs - 500 &&
+                            beforeSend.unixEpochMs - clock.unixEpochMs < lateCutoffMs &&
+                            beforeSend.unixEpochMs + shortAckMs < scheduledForMs + item.everyMs) ackWindowMs = shortAckMs
                         // @observe sendCheck2
                         if (beforeSend.status !== 'ok' || beforeSend.unixEpochMs < beforeWrite.unixEpochMs) dispatch = 'clock-unavailable'
                         else if ((slotClaims && beforeSend.unixEpochMs + (retry ? item.ackTimeoutMs : 0) >= scheduledForMs + item.everyMs) ||
-                                 beforeSend.unixEpochMs - clock.unixEpochMs >= sendCutoffMs ||
-                                 beforeSend.unixEpochMs + item.ackTimeoutMs > candidateDelivery.inFlightUntilMs ||
+                                 beforeSend.unixEpochMs - clock.unixEpochMs >= requestWorkBudgetMs - ackWindowMs - 500 ||
+                                 beforeSend.unixEpochMs + ackWindowMs > candidateDelivery.inFlightUntilMs ||
                                  (recovering && beforeSend.unixEpochMs + item.ackTimeoutMs >= slotEnd)) dispatch = 'budget-exhausted'
                         else {
                           // Only the compiled destination and reserved headers have authority.
                           const body = '{"worker":"' + item.id + '","scheduledForMs":' + scheduledForMs + '}'
                           // @observe sent
-                          const reply = await sendAttempt(ctx, workerToken + '', runId, attemptNumber + 0, body, item.ackTimeoutMs + 0)
+                          const reply = await sendAttempt(ctx, workerToken + '', runId, attemptNumber + 0, body, ackWindowMs + 0)
                           // @observe reply2
                           if (reply === 'timeout' || reply === 'transport') {
                             dispatch = 'unacknowledged'
@@ -914,7 +944,7 @@ app.get('/__tick/probe', async (ctx) => {
                             if (afterAck.status !== 'ok' || afterAck.unixEpochMs < beforeSend.unixEpochMs) dispatch = 'clock-unavailable'
                             else {
                               ackLatencyMs = afterAck.unixEpochMs - beforeSend.unixEpochMs
-                              if (ackLatencyMs >= item.ackTimeoutMs) dispatch = 'late-ack'
+                              if (ackLatencyMs >= ackWindowMs) dispatch = 'late-ack'
                               else if (reply === 'matched') dispatch = 'acked'
                               else dispatch = 'unacknowledged'
                               if (dispatch === 'acked') {
@@ -1152,20 +1182,21 @@ app.get('/__tick/status', async (ctx) => {
   let nextAttemptAtMs = -1
   let inFlightUntilMs = -1
   let droppedScheduledForMs = -1
+  const kvBudgetMs = /* @build kvBudgetMs */ 1500
   const slotClaims = /* @build slotClaims */ false
   if (workerMatches === 1) {
     let targetSlot = -1
     if (slotClaims) {
       const beforeRegistry = await ctx.time.now()
       if (beforeRegistry.status === 'ok' && beforeRegistry.unixEpochMs >= clock.unixEpochMs &&
-          beforeRegistry.unixEpochMs - clock.unixEpochMs < 1500) {
+          beforeRegistry.unixEpochMs - clock.unixEpochMs < kvBudgetMs) {
         const currentSlot = await currentWorkerSlot(ctx, workerId, clock.unixEpochMs + 0)
         targetSlot = currentSlot
       } else deliveryRead = 'budget-exhausted'
     }
     const beforeRead = await ctx.time.now()
     if (beforeRead.status !== 'ok' || beforeRead.unixEpochMs < clock.unixEpochMs ||
-        beforeRead.unixEpochMs - clock.unixEpochMs >= 1500) deliveryRead = 'budget-exhausted'
+        beforeRead.unixEpochMs - clock.unixEpochMs >= kvBudgetMs) deliveryRead = 'budget-exhausted'
     else if (slotClaims && targetSlot < 0) {
       if (deliveryRead !== 'budget-exhausted') deliveryRead = 'slot-unavailable'
     } else {
@@ -1198,7 +1229,7 @@ app.get('/__tick/status', async (ctx) => {
             if (slotClaims) deliveryStatus = 'unknown'
             const beforeAckRead = await ctx.time.now()
             if (beforeAckRead.status === 'ok' && beforeAckRead.unixEpochMs >= beforeRead.unixEpochMs &&
-                beforeAckRead.unixEpochMs - clock.unixEpochMs < 1500) {
+                beforeAckRead.unixEpochMs - clock.unixEpochMs < kvBudgetMs) {
               const ackRecords = ctx.kv<Ack>('tick')
               const ack = await ackRecords.getVersioned(ackKey)
               if (ack.status === 'found') {
@@ -1224,7 +1255,7 @@ app.get('/__tick/status', async (ctx) => {
   return ctx.json({
     schema: 'fastly-tick.status.v1', timingProfile: /* @build timingProfile */ "standard", observedAtMs: clock.unixEpochMs, scope: slotClaims ? 'current-slot' : 'current-persisted-records',
     dispatch: dispatchEnabled ? 'enabled' : 'disabled', popMode: 'all', receiverPop: 'unavailable',
-    logging: 'stdio', liveGate: 'deferred', resolutionMs, kvBudgetMs: 1500, requestWorkBudgetMs: 4000,
+    logging: 'stdio', liveGate: 'deferred', resolutionMs, kvBudgetMs, requestWorkBudgetMs: 4000,
     responseReserveMs, healthcheckTimeoutMs, ackTimeoutCapMs: 1000, maxSends: 2,
     sweepRead, nextSweepAtMs, workerId, deliveryRead, deliveryStatus, scheduledForMs,
     attempts, nextAttemptAtMs, inFlightUntilMs, droppedScheduledForMs,
